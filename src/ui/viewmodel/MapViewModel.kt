@@ -7,9 +7,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.aprsdroid.app.data.repository.MapStationSource
 import org.aprsdroid.app.data.repository.LatestQuery
 import org.aprsdroid.app.map.MapStation
+import org.aprsdroid.app.service.ServiceEventBus
 
 data class MapUiState(
     val stations: List<MapStation> = emptyList(),
@@ -20,10 +22,12 @@ data class MapUiState(
 class MapViewModel(
     private val repository: MapStationSource,
     initialShowObjects: Boolean,
+    bus: ServiceEventBus,
 ) : ViewModel() {
-        private val _uiState = MutableStateFlow(MapUiState(showObjects = initialShowObjects))
+    private val _uiState = MutableStateFlow(MapUiState(showObjects = initialShowObjects))
     val uiState: StateFlow<MapUiState> = _uiState.asStateFlow()
     private var loaded = false
+    private var visible = false
     private val refreshQueue = LatestQuery(
         scope = viewModelScope,
         initialRequest = initialShowObjects,
@@ -37,6 +41,18 @@ class MapViewModel(
             _uiState.update { it.copy(isLoading = false) }
         }
     )
+
+    init {
+        viewModelScope.launch {
+            bus.packetEvents.collect {
+                if (visible) refresh()
+            }
+        }
+    }
+
+    fun setVisible(visible: Boolean) {
+        this.visible = visible
+    }
 
     fun refresh(showObjects: Boolean = _uiState.value.showObjects) {
         _uiState.update {

@@ -107,7 +107,7 @@ class HubActivity : ComposeHostActivity() {
     }
     private val mapViewModel: MapViewModel by lazy {
         ViewModelProvider(this, viewModelFactory {
-            initializer { MapViewModel(mapRepository, prefs.getShowObjects()) }
+            initializer { MapViewModel(mapRepository, prefs.getShowObjects(), ServiceEventBus) }
         })[MapViewModel::class.java]
     }
     private val firstRunDialogVisible = mutableStateOf(false)
@@ -173,6 +173,7 @@ class HubActivity : ComposeHostActivity() {
 
                 LaunchedEffect(selectedRoute) {
                     activeRoute = selectedRoute ?: MainRoutes.STATIONS
+                    mapViewModel.setVisible(activeRoute == MainRoutes.MAP)
                     refreshVisibleState()
                 }
 

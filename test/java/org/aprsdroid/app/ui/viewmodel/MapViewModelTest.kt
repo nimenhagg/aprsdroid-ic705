@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.aprsdroid.app.data.repository.MapStationSource
 import org.aprsdroid.app.map.MapStation
+import org.aprsdroid.app.service.AprsPacketEvent
+import org.aprsdroid.app.service.ServiceEventBus
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +25,7 @@ import org.junit.Test
 class MapViewModelTest {
 
     private val testScheduler = TestCoroutineScheduler()
+    private val bus = ServiceEventBus()
     private var viewModel: MapViewModel? = null
 
     @Before
@@ -75,7 +78,7 @@ class MapViewModelTest {
     @Test
     fun initialStateIsEmptyBeforeRefresh() {
         val fakeSource = FakeMapStationSource()
-        viewModel = MapViewModel(fakeSource, initialShowObjects = true)
+        viewModel = MapViewModel(fakeSource, initialShowObjects = true, bus = bus)
 
         val state = viewModel!!.uiState.value
         assertEquals(0, state.stations.size)
@@ -85,9 +88,32 @@ class MapViewModelTest {
     }
 
     @Test
+    fun visibleMapUpdatesChangedPositionWithOneQueryPerBurst() = runTest(testScheduler) {
+        val source = FakeMapStationSource()
+        val model = MapViewModel(source, initialShowObjects = true, bus = bus)
+        viewModel = model
+        val station = source.stations.first()
+        val packet = AprsPacketEvent(station.call, 3, "APRS-IS", "position")
+        model.refresh()
+        advanceUntilIdle()
+
+        source.stations[0] = station.copy(lat = station.lat + 1)
+        bus.postPacketEvent(packet)
+        advanceUntilIdle()
+        assertEquals(station, model.uiState.value.stations.first())
+        assertEquals(1, source.queryCount)
+
+        model.setVisible(true)
+        repeat(10) { bus.postPacketEvent(packet) }
+        advanceUntilIdle()
+        assertEquals(source.stations[0], model.uiState.value.stations.first())
+        assertEquals(2, source.queryCount)
+    }
+
+    @Test
     fun refreshLoadsStations() = runTest(testScheduler) {
         val fakeSource = FakeMapStationSource()
-        viewModel = MapViewModel(fakeSource, initialShowObjects = true)
+        viewModel = MapViewModel(fakeSource, initialShowObjects = true, bus = bus)
 
         viewModel!!.refresh()
         advanceUntilIdle()
@@ -103,7 +129,7 @@ class MapViewModelTest {
     @Test
     fun refreshWithShowObjectsToggled() = runTest(testScheduler) {
         val fakeSource = FakeMapStationSource()
-        viewModel = MapViewModel(fakeSource, initialShowObjects = true)
+        viewModel = MapViewModel(fakeSource, initialShowObjects = true, bus = bus)
 
         viewModel!!.refresh()
         advanceUntilIdle()
@@ -122,7 +148,7 @@ class MapViewModelTest {
     @Test
     fun refreshPreservesShowObjectsState() = runTest(testScheduler) {
         val fakeSource = FakeMapStationSource()
-        viewModel = MapViewModel(fakeSource, initialShowObjects = false)
+        viewModel = MapViewModel(fakeSource, initialShowObjects = false, bus = bus)
 
         viewModel!!.refresh()
         advanceUntilIdle()
@@ -149,7 +175,7 @@ class MapViewModelTest {
     @Test
     fun failureResetsLoading() = runTest(testScheduler) {
         val fakeSource = FakeMapStationSource().apply { shouldThrow = true }
-        viewModel = MapViewModel(fakeSource, initialShowObjects = true)
+        viewModel = MapViewModel(fakeSource, initialShowObjects = true, bus = bus)
 
         viewModel!!.refresh()
         advanceUntilIdle()
