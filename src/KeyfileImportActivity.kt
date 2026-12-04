@@ -43,6 +43,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.KeyStore
 import java.security.cert.X509Certificate
+import org.aprsdroid.app.ui.navigation.MainRoutes
 import org.aprsdroid.app.ui.theme.AprsTheme
 
 class KeyfileImportActivity : ComponentActivity() {
@@ -103,7 +104,7 @@ class KeyfileImportActivity : ComponentActivity() {
                 val msg = getString(R.string.ssl_import_ok, callsign)
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 db.addPost(System.currentTimeMillis(), StorageDatabase.Companion.Post.TYPE_INFO, getString(R.string.post_info), msg)
-                startActivity(Intent(this, LogActivity::class.java))
+                startActivity(HubActivity.createDestinationIntent(this, MainRoutes.PACKETS))
             }
         } catch (e: Exception) {
             val errmsg = getString(R.string.ssl_import_error, e.message)

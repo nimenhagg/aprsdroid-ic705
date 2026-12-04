@@ -21,6 +21,7 @@ import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.MarkerOptions
 import org.aprsdroid.app.ic705.diagnostic.Ic705RxDiagnosticActivity
 import org.aprsdroid.app.ui.component.AboutDialogContent
+import org.aprsdroid.app.ui.navigation.MainRoutes
 import org.aprsdroid.app.ui.screen.MapScreen
 import org.aprsdroid.app.ui.theme.AprsTheme
 import org.aprsdroid.app.service.ServiceEventBus
@@ -103,9 +104,12 @@ class GoogleMapAct : MapLoaderBase(ServiceEventBus),
                     },
                     onZoomIn = { changeZoom(1) },
                     onZoomOut = { changeZoom(-1) },
-                    onBackClick = { finish() },
+                    onBackClick = { onBackPressedDispatcher.onBackPressed() },
                     onOpenLogs = {
-                        startActivity(Intent(this, LogActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                        startActivity(
+                            HubActivity.createDestinationIntent(this, MainRoutes.PACKETS)
+                                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                        )
                     },
                     onOpenOfflineMaps = { startActivity(Intent(this, MapOfflineActivity::class.java)) },
                     onOpenSettings = {

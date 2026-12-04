@@ -93,7 +93,7 @@ class Ic705RxDiagnosticActivity : ComponentActivity() {
                     onPasswordChange = { passwordState.value = it },
                     onStartDiagnostics = { startReceiveOnlySession() },
                     onStopDiagnostics = { stopReceiveOnlySession(R.string.ic705_rx_stopped) },
-                    onBack = { finish() }
+                    onBack = { onBackPressedDispatcher.onBackPressed() }
                 )
             }
         }

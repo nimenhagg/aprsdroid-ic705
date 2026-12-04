@@ -105,7 +105,7 @@ class LocationPrefs : ComponentActivity(), PermissionHelper {
                 LocationPrefsScreen(
                     uiState = uiState,
                     onIntent = viewModel::onIntent,
-                    onBack = { finish() },
+                    onBack = { onBackPressedDispatcher.onBackPressed() },
                     onPickOnMap = {
                         val intent = Intent(this@LocationPrefs, MapAct::class.java).apply {
                             action = Intent.ACTION_PICK

@@ -26,7 +26,7 @@ These remain explicit Android activity boundaries where platform Back / predicti
 - `MapAct` / `GoogleMapAct` — coordinate-picking and compatibility map entry points;
 - `ProfileImportActivity` / `KeyfileImportActivity` — configuration and key-file import entry points.
 
-`LogActivity` and `ConversationsActivity` remain compatibility/secondary entry points; the primary packet and message destinations are hosted by `HubActivity`.
+The legacy `LogActivity` and `ConversationsActivity` hosts have been removed; the primary packet and message destinations are hosted by `HubActivity` (`MainRoutes.PACKETS` and `MainRoutes.MESSAGES`).
 
 ## Navigation rules
 

@@ -2,6 +2,8 @@ package org.aprsdroid.app
 
 import org.aprsdroid.app.ui.navigation.MainRoutes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -25,6 +27,26 @@ class HubRouteRefreshTest {
     @Test
     fun resolvesPacketsRoute() {
         assertEquals(HubRefreshTarget.PACKETS, resolveRouteRefreshTarget(MainRoutes.PACKETS))
+    }
+
+    @Test
+    fun normalizesStartDestinations() {
+        assertEquals(MainRoutes.MAP, MainRoutes.normalizeStartDestination(MainRoutes.MAP))
+        assertEquals(MainRoutes.MESSAGES, MainRoutes.normalizeStartDestination(MainRoutes.MESSAGES))
+        assertEquals(MainRoutes.PACKETS, MainRoutes.normalizeStartDestination(MainRoutes.PACKETS))
+        assertEquals(MainRoutes.STATIONS, MainRoutes.normalizeStartDestination(MainRoutes.STATIONS))
+        assertEquals(MainRoutes.STATIONS, MainRoutes.normalizeStartDestination(null))
+        assertEquals(MainRoutes.STATIONS, MainRoutes.normalizeStartDestination("unknown"))
+    }
+
+    @Test
+    fun identifiesTopLevelRoutes() {
+        assertTrue(MainRoutes.isTopLevel(MainRoutes.STATIONS))
+        assertTrue(MainRoutes.isTopLevel(MainRoutes.MAP))
+        assertTrue(MainRoutes.isTopLevel(MainRoutes.MESSAGES))
+        assertTrue(MainRoutes.isTopLevel(MainRoutes.PACKETS))
+        assertFalse(MainRoutes.isTopLevel(null))
+        assertFalse(MainRoutes.isTopLevel("detail"))
     }
 
     @Test

@@ -78,6 +78,11 @@ class HubActivity : ComposeHostActivity() {
     companion object {
         const val EXTRA_START_DESTINATION = "start_destination"
         private const val MAP_LOCATION_PERMISSION = 1021
+
+        fun createDestinationIntent(context: Context, destination: String): Intent =
+            Intent(context, HubActivity::class.java).apply {
+                putExtra(EXTRA_START_DESTINATION, destination)
+            }
     }
 
     private val storage: StorageDatabase by lazy { StorageDatabase.open(this) }
@@ -591,5 +596,3 @@ internal fun resolveRouteRefreshTarget(activeRoute: String): HubRefreshTarget = 
     MainRoutes.PACKETS -> HubRefreshTarget.PACKETS
     else -> error("unhandled route: $activeRoute")
 }
-
-typealias LogActivity = HubActivity

@@ -101,7 +101,7 @@ class BackendPrefs : ComponentActivity(), PermissionHelper {
                 BackendPrefsScreen(
                     state = state,
                     onIntent = viewModel::dispatch,
-                    onNavigateBack = { finish() },
+                    onNavigateBack = { onBackPressedDispatcher.onBackPressed() },
                     bondedBluetoothDevices = bondedBluetoothDevices(),
                     hasBluetoothPermission = hasBluetoothPermission(),
                     onRequestBluetoothPermission = {

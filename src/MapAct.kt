@@ -26,6 +26,7 @@ import org.aprsdroid.app.map.OnlineTileSources
 import org.aprsdroid.app.map.StationMapIconRenderer
 import org.aprsdroid.app.map.TileUrlTemplate
 import org.aprsdroid.app.ui.component.AboutDialogContent
+import org.aprsdroid.app.ui.navigation.MainRoutes
 import org.aprsdroid.app.ui.screen.MapScreen
 import org.aprsdroid.app.ui.theme.AprsTheme
 import org.aprsdroid.app.service.ServiceEventBus
@@ -139,9 +140,12 @@ class MapAct : MapLoaderBase(ServiceEventBus) {
                     onMyLocationClick = { moveToMyLocation() },
                     onZoomIn = { changeZoom(1) },
                     onZoomOut = { changeZoom(-1) },
-                    onBackClick = { finish() },
+                    onBackClick = { onBackPressedDispatcher.onBackPressed() },
                     onOpenLogs = {
-                        startActivity(Intent(this, LogActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                        startActivity(
+                            HubActivity.createDestinationIntent(this, MainRoutes.PACKETS)
+                                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                        )
                     },
                     onOpenOfflineMaps = { startActivity(Intent(this, MapOfflineActivity::class.java)) },
                     onOpenSettings = {
