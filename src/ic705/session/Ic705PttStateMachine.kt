@@ -30,8 +30,8 @@ interface Ic705PttActions {
  * Fail-safe PTT and TX audio coordinator for IC-705 over Wi-Fi CI-V and Audio UDP.
  *
  * A release is considered confirmed only after a radio ACK. If local sends fail
- * or the ACK is lost, the state deliberately remains asserted and the absolute
- * watchdog keeps retrying rather than reporting a false RX state.
+ * or the ACK is lost, the state deliberately remains asserted. When a bounded
+ * release burst fails, the watchdog waits before starting another burst.
  *
  * [shutdown] makes one synchronous best-effort PTT OFF send when asserted, then
  * terminates local callbacks without claiming RX_IDLE or clearing asserted state.
@@ -229,7 +229,7 @@ class Ic705PttStateMachine(
                         "ptt_off_rejected",
                         mapOf("attempts" to releaseAttempts, "retaining_asserted_state" to true),
                     )
-                    scheduleWatchdog()
+                    failRelease()
                 }
             }
             PendingPttCommand.ON -> forceRelease("Radio rejected PTT ON command (NAK)")
@@ -240,11 +240,11 @@ class Ic705PttStateMachine(
                 if (releaseAttempts < maxReleaseAttempts) {
                     attemptRelease("Radio rejected PTT state readback (NAK)")
                 } else {
-                    scheduleWatchdog()
+                    failRelease()
                 }
             }
             null -> {
-                if (isTransmitting) forceRelease("Radio returned an unexpected NAK while transmitting")
+                if (state == Ic705PttState.TX_STREAMING) forceRelease("Radio returned an unexpected NAK while transmitting")
                 else AppLog.w("IC705.PTT", "unexpected_nak")
             }
         }
@@ -253,7 +253,7 @@ class Ic705PttStateMachine(
     private fun startRelease(reason: String) {
         if (shutdown) return
         cancelReleaseTimer()
-        releaseRequiresReadback = pendingCommand == PendingPttCommand.ON
+        releaseRequiresReadback = releaseRequiresReadback || pendingCommand == PendingPttCommand.ON
         releaseAttempts = 0
         attemptRelease(reason)
     }
@@ -399,8 +399,8 @@ class Ic705PttStateMachine(
 
     private fun failRelease() {
         cancelReleaseTimer()
-        cancelWatchdog()
         pendingCommand = null
+        scheduleWatchdog()
         runCatching(onReleaseFailed)
     }
 

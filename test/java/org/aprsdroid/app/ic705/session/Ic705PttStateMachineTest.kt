@@ -258,32 +258,39 @@ class Ic705PttStateMachineTest {
     }
 
     @Test
-    fun pttOffRetryGivesUpAfterThreeAttempts() {
+    fun pttOffRetriesInBoundedBurstsAndRecoversAfterLinkReturns() {
         val actions = FakePttActions()
         val watchdog = Executors.newSingleThreadScheduledExecutor()
-        val releaseFailures = AtomicInteger()
+        val releaseFailed = CountDownLatch(1)
+        val sendsAtFailure = AtomicInteger()
         val sm = Ic705PttStateMachine(
             actions = actions,
-            ackTimeoutMs = 10L,
-            absoluteWatchdogMs = 80L,
+            ackTimeoutMs = 25L,
+            absoluteWatchdogMs = 500L,
             maxReleaseAttempts = 3,
             watchdogExecutor = watchdog,
-            onReleaseFailed = { releaseFailures.incrementAndGet() },
+            onReleaseFailed = {
+                sendsAtFailure.compareAndSet(0, actions.civSendAttempts.get())
+                releaseFailed.countDown()
+            },
         )
         try {
             assertTrue(sm.beginTransmission())
+            actions.remainingCivFailures.set(3)
             sm.finishTransmission()
-            waitUntil { releaseFailures.get() == 1 }
-            val sendsAtFailure = actions.civSendAttempts.get()
-            val retryWindowElapsed = CountDownLatch(1)
-            watchdog.schedule({ retryWindowElapsed.countDown() }, 30L, TimeUnit.MILLISECONDS)
-            assertTrue(retryWindowElapsed.await(1L, TimeUnit.SECONDS))
-            assertEquals(4, sendsAtFailure)
-            assertEquals(sendsAtFailure, actions.civSendAttempts.get())
+            assertTrue(releaseFailed.await(2L, TimeUnit.SECONDS))
+            assertEquals(4, sendsAtFailure.get())
             assertEquals(Ic705PttState.DRAINING, sm.state)
             assertTrue(sm.isRadioPttOn)
-            assertEquals(1, releaseFailures.get())
+            assertFalse(sm.beginTransmission())
+
+            // The link is back. A watchdog retry must send OFF before any ACK is accepted.
+            waitUntil(2_000L) { actions.sentCivFrames.size >= 2 }
+            assertEquals(0x00.toByte(), actions.sentCivFrames[1][6])
+            acknowledgeRelease(sm)
+            assertFalse(sm.isRadioPttOn)
         } finally {
+            sm.shutdown()
             watchdog.shutdownNow()
         }
     }
