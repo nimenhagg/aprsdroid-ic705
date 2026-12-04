@@ -22,23 +22,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,9 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.aprsdroid.app.R
 import org.aprsdroid.app.model.ConversationItem
+import org.aprsdroid.app.ui.component.ScreenScaffold
 import org.aprsdroid.app.ui.components.SymbolBadge
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConversationsScreen(
     conversations: List<ConversationItem>,
@@ -75,43 +70,27 @@ fun ConversationsScreen(
     var conversationToDelete by remember { mutableStateOf<String?>(null) }
     var showClearAllDialog by remember { mutableStateOf(false) }
 
-    Scaffold(
+    ScreenScaffold(
         modifier = Modifier
             .fillMaxSize()
             .then(if (embeddedTopLevel) Modifier else Modifier.navigationBarsPadding()),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.app_messages),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp
-                    )
-                },
-                navigationIcon = {
-                    if (!embeddedTopLevel) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.action_back)
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    if (conversations.isNotEmpty()) {
-                        IconButton(onClick = { showClearAllDialog = true }) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteSweep,
-                                contentDescription = stringResource(R.string.clear_all_messages)
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+        onBack = if (embeddedTopLevel) null else onBack,
+        titleContent = {
+            Text(
+                text = stringResource(R.string.app_messages),
+                fontWeight = FontWeight.Bold,
+                fontSize = 19.sp
             )
+        },
+        actions = {
+            if (conversations.isNotEmpty()) {
+                IconButton(onClick = { showClearAllDialog = true }) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteSweep,
+                        contentDescription = stringResource(R.string.clear_all_messages)
+                    )
+                }
+            }
         },
         floatingActionButton = {
             FloatingActionButton(

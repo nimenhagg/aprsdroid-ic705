@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddLocation
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Height
@@ -17,19 +16,10 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.TurnRight
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.aprsdroid.app.R
 import org.aprsdroid.app.ui.component.PreferenceCategoryHeader
@@ -39,11 +29,11 @@ import org.aprsdroid.app.ui.component.PreferenceItem
 import org.aprsdroid.app.ui.component.PreferenceSelectDialog
 import org.aprsdroid.app.ui.component.PreferenceSwitchItem
 import org.aprsdroid.app.ui.component.PreferenceValueItem
+import org.aprsdroid.app.ui.component.ScreenScaffold
 import org.aprsdroid.app.ui.viewmodel.LocationDialog
 import org.aprsdroid.app.ui.viewmodel.LocationPrefsIntent
 import org.aprsdroid.app.ui.viewmodel.LocationPrefsUiState
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocationPrefsScreen(
     uiState: LocationPrefsUiState,
@@ -65,28 +55,9 @@ fun LocationPrefsScreen(
         "4" to stringResource(R.string.setting_ambiguity_4),
     )
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.p__location),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(android.R.string.cancel),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
-        },
+    ScreenScaffold(
+        title = stringResource(R.string.p__location),
+        onBack = onBack,
     ) { paddingValues ->
         Column(
             modifier = Modifier

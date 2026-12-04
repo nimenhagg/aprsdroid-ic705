@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.Button
@@ -20,20 +19,19 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import java.util.Locale
 import org.aprsdroid.app.map.MapLibreOfflineManager
+import org.aprsdroid.app.ui.component.ScreenScaffold
 import org.aprsdroid.app.ui.theme.AprsTheme
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.offline.OfflineRegion
@@ -57,7 +55,6 @@ class MapOfflineActivity : ComponentActivity() {
     private val statuses = mutableMapOf<Long, OfflineRegionStatus>()
     private var errorMessage by mutableStateOf<String?>(null)
 
-    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         refreshRegions()
@@ -72,17 +69,9 @@ class MapOfflineActivity : ComponentActivity() {
                         delay(1000)
                     }
                 }
-                Scaffold(
-                    topBar = {
-                        TopAppBar(
-                            title = { Text(getString(R.string.map_offline_title)) },
-                            navigationIcon = {
-                                IconButton(onClick = ::finish) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = getString(R.string.action_back))
-                                }
-                            }
-                        )
-                    }
+                ScreenScaffold(
+                    title = stringResource(R.string.map_offline_title),
+                    onBack = { onBackPressedDispatcher.onBackPressed() },
                 ) { padding ->
                     Column(
                         modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.BugReport
@@ -27,19 +26,12 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SettingsInputAntenna
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdateAlt
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.aprsdroid.app.BuildConfig
 import org.aprsdroid.app.R
@@ -52,11 +44,11 @@ import org.aprsdroid.app.ui.component.PreferenceItem
 import org.aprsdroid.app.ui.component.PreferenceSelectDialog
 import org.aprsdroid.app.ui.component.PreferenceSwitchItem
 import org.aprsdroid.app.ui.component.PreferenceValueItem
+import org.aprsdroid.app.ui.component.ScreenScaffold
 import org.aprsdroid.app.ui.viewmodel.SettingsDialog
 import org.aprsdroid.app.ui.viewmodel.SettingsIntent
 import org.aprsdroid.app.ui.viewmodel.SettingsUiState
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     state: SettingsUiState,
@@ -97,42 +89,23 @@ fun SettingsScreen(
         stringResource(R.string.setting_disabled)
     }
 
-    Scaffold(
+    ScreenScaffold(
         modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.app_prefs),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = { onIntent(SettingsIntent.NavigateBack) }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(android.R.string.cancel),
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { onIntent(SettingsIntent.ImportProfile) }) {
-                        Icon(
-                            imageVector = Icons.Default.FileOpen,
-                            contentDescription = stringResource(R.string.profile_load),
-                        )
-                    }
-                    IconButton(onClick = { onIntent(SettingsIntent.ExportProfile) }) {
-                        Icon(
-                            imageVector = Icons.Default.Save,
-                            contentDescription = stringResource(R.string.profile_export),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
+        title = stringResource(R.string.app_prefs),
+        onBack = { onIntent(SettingsIntent.NavigateBack) },
+        actions = {
+            IconButton(onClick = { onIntent(SettingsIntent.ImportProfile) }) {
+                Icon(
+                    imageVector = Icons.Default.FileOpen,
+                    contentDescription = stringResource(R.string.profile_load),
+                )
+            }
+            IconButton(onClick = { onIntent(SettingsIntent.ExportProfile) }) {
+                Icon(
+                    imageVector = Icons.Default.Save,
+                    contentDescription = stringResource(R.string.profile_export),
+                )
+            }
         },
     ) { paddingValues ->
         Column(

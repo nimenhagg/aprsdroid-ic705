@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.FilterAlt
@@ -22,20 +21,11 @@ import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.aprsdroid.app.R
 import org.aprsdroid.app.radio.RadioAudioDevice
@@ -50,11 +40,11 @@ import org.aprsdroid.app.ui.component.PreferenceSelectDialog
 import org.aprsdroid.app.ui.component.PreferenceSwitchItem
 import org.aprsdroid.app.ui.component.PreferenceValueItem
 import org.aprsdroid.app.ui.component.RadioSelectDialog
+import org.aprsdroid.app.ui.component.ScreenScaffold
 import org.aprsdroid.app.ui.viewmodel.BackendDialog
 import org.aprsdroid.app.ui.viewmodel.BackendPrefsIntent
 import org.aprsdroid.app.ui.viewmodel.BackendPrefsUiState
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackendPrefsScreen(
     state: BackendPrefsUiState,
@@ -95,28 +85,9 @@ fun BackendPrefsScreen(
     val afskOutputLabels = stringArrayResource(R.array.p_afsk_out_e)
     val afskOutputOptions = afskOutputValues.zip(afskOutputLabels)
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.p__connection),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(android.R.string.cancel),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
-        },
+    ScreenScaffold(
+        title = stringResource(R.string.p__connection),
+        onBack = onNavigateBack,
     ) { paddingValues ->
         Column(
             modifier = Modifier

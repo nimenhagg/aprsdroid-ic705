@@ -26,13 +26,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
@@ -48,19 +47,15 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -86,10 +81,10 @@ import androidx.compose.ui.unit.sp
 import org.aprsdroid.app.R
 import org.aprsdroid.app.StorageDatabase
 import org.aprsdroid.app.model.LogPostItem
+import org.aprsdroid.app.ui.component.ScreenScaffold
 import org.aprsdroid.app.ui.prefs.rememberCompactListMode
 import org.aprsdroid.app.ui.prefs.setCompactListMode
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LogScreen(
     items: List<LogPostItem>,
@@ -134,125 +129,109 @@ fun LogScreen(
 
     val listState = rememberLazyListState()
 
-    Scaffold(
+    ScreenScaffold(
         modifier = Modifier
             .fillMaxSize()
             .then(if (embeddedTopLevel) Modifier else Modifier.navigationBarsPadding()),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.show_log),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp,
-                        modifier = Modifier.pointerInput(Unit) {
-                            detectTapGestures(
-                                onLongPress = {
-                                    Toast.makeText(context, R.string.share_diagnostic_logs_generating, Toast.LENGTH_SHORT).show()
-                                    org.aprsdroid.app.diagnostic.LogReportManager.shareDiagnosticReport(context)
-                                }
-                            )
+        onBack = if (embeddedTopLevel) null else onBack,
+        titleContent = {
+            Text(
+                text = stringResource(R.string.show_log),
+                fontWeight = FontWeight.Bold,
+                fontSize = 19.sp,
+                modifier = Modifier.pointerInput(Unit) {
+                    detectTapGestures(
+                        onLongPress = {
+                            Toast.makeText(context, R.string.share_diagnostic_logs_generating, Toast.LENGTH_SHORT).show()
+                            org.aprsdroid.app.diagnostic.LogReportManager.shareDiagnosticReport(context)
                         }
                     )
-                },
-                navigationIcon = {
+                }
+            )
+        },
+        actions = {
+            IconButton(onClick = { showSearch = !showSearch }) {
+                Icon(
+                    imageVector = if (showSearch) Icons.Default.FilterList else Icons.Default.Search,
+                    contentDescription = stringResource(R.string.action_search)
+                )
+            }
+            if (!embeddedTopLevel) {
+                IconButton(onClick = onOpenMap) {
+                    Icon(
+                        imageVector = Icons.Default.Map,
+                        contentDescription = stringResource(R.string.show_map)
+                    )
+                }
+            }
+            Box {
+                IconButton(onClick = { showMenu = true }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.action_menu)
+                    )
+                }
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false }
+                ) {
                     if (!embeddedTopLevel) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.action_back)
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showSearch = !showSearch }) {
-                        Icon(
-                            imageVector = if (showSearch) Icons.Default.FilterList else Icons.Default.Search,
-                            contentDescription = stringResource(R.string.action_search)
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.show_hub)) },
+                            leadingIcon = { Icon(Icons.Default.Radio, contentDescription = null) },
+                            onClick = {
+                                showMenu = false
+                                onOpenHub()
+                            }
                         )
                     }
-                    if (!embeddedTopLevel) {
-                        IconButton(onClick = onOpenMap) {
-                            Icon(
-                                imageVector = Icons.Default.Map,
-                                contentDescription = stringResource(R.string.show_map)
-                            )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.preferences)) },
+                        leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            onOpenSettings()
                         }
-                    }
-                    Box {
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = stringResource(R.string.action_menu)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false }
-                        ) {
-                            if (!embeddedTopLevel) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.show_hub)) },
-                                    leadingIcon = { Icon(Icons.Default.Radio, contentDescription = null) },
-                                    onClick = {
-                                        showMenu = false
-                                        onOpenHub()
-                                    }
-                                )
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.setting_compact_lists)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
+                        trailingIcon = {
+                            if (compactListMode) {
+                                Text("✓", fontWeight = FontWeight.Bold)
                             }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.preferences)) },
-                                leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    onOpenSettings()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.setting_compact_lists)) },
-                                leadingIcon = { Icon(Icons.Default.List, contentDescription = null) },
-                                trailingIcon = {
-                                    if (compactListMode) {
-                                        Text("✓", fontWeight = FontWeight.Bold)
-                                    }
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    setCompactListMode(context, !compactListMode)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.share_diagnostic_logs)) },
-                                leadingIcon = { Icon(Icons.Default.BugReport, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    org.aprsdroid.app.diagnostic.LogReportManager.shareDiagnosticReport(context)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.export_log)) },
-                                leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    onExportLogs()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.clear_log)) },
-                                leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    showClearConfirmDialog = true
-                                }
-                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            setCompactListMode(context, !compactListMode)
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            )
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.share_diagnostic_logs)) },
+                        leadingIcon = { Icon(Icons.Default.BugReport, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            org.aprsdroid.app.diagnostic.LogReportManager.shareDiagnosticReport(context)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.export_log)) },
+                        leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            onExportLogs()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.clear_log)) },
+                        leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            showClearConfirmDialog = true
+                        }
+                    )
+                }
+            }
         },
         bottomBar = {
             if (!embeddedTopLevel) {

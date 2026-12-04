@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -41,11 +40,8 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -65,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.aprsdroid.app.MapMode
 import org.aprsdroid.app.R
+import org.aprsdroid.app.ui.component.ScreenScaffold
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,124 +95,108 @@ fun MapScreen(
     val sheetState = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = title,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    if (!embeddedTopLevel) {
-                        IconButton(onClick = onBackClick) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(android.R.string.cancel)
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    if (!isCoordinateChooser) {
-                        if (!embeddedTopLevel) {
-                            IconButton(onClick = onOpenLogs) {
-                                Icon(
-                                    imageVector = Icons.Default.History,
-                                    contentDescription = stringResource(R.string.app_name)
-                                )
-                            }
-                        }
-                        IconButton(onClick = { showLayerSheet = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Layers,
-                                contentDescription = stringResource(R.string.map_overlays)
-                            )
-                        }
-                        IconButton(onClick = { showMenu = !showMenu }) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = stringResource(R.string.action_menu)
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(stringResource(R.string.map_objects))
-                                        if (showObjects) {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    onToggleShowObjects()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.map_offline_title)) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Download, contentDescription = null)
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    onOpenOfflineMaps()
-                                }
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.action_clear)) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.ClearAll, contentDescription = null)
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    onClearLogs()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.app_prefs)) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Settings, contentDescription = null)
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    onOpenSettings()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.about)) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Info, contentDescription = null)
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    onOpenAbout()
-                                }
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+    ScreenScaffold(
+        onBack = if (embeddedTopLevel) null else onBackClick,
+        titleContent = {
+            Text(
+                text = title,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+        },
+        actions = {
+            if (!isCoordinateChooser) {
+                if (!embeddedTopLevel) {
+                    IconButton(onClick = onOpenLogs) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = stringResource(R.string.app_name)
+                        )
+                    }
+                }
+                IconButton(onClick = { showLayerSheet = true }) {
+                    Icon(
+                        imageVector = Icons.Default.Layers,
+                        contentDescription = stringResource(R.string.map_overlays)
+                    )
+                }
+                IconButton(onClick = { showMenu = !showMenu }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.action_menu)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(stringResource(R.string.map_objects))
+                                if (showObjects) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            showMenu = false
+                            onToggleShowObjects()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.map_offline_title)) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Download, contentDescription = null)
+                        },
+                        onClick = {
+                            showMenu = false
+                            onOpenOfflineMaps()
+                        }
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_clear)) },
+                        leadingIcon = {
+                            Icon(Icons.Default.ClearAll, contentDescription = null)
+                        },
+                        onClick = {
+                            showMenu = false
+                            onClearLogs()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.app_prefs)) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Settings, contentDescription = null)
+                        },
+                        onClick = {
+                            showMenu = false
+                            onOpenSettings()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.about)) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Info, contentDescription = null)
+                        },
+                        onClick = {
+                            showMenu = false
+                            onOpenAbout()
+                        }
+                    )
+                }
+            }
         }
     ) { paddingValues ->
         Box(

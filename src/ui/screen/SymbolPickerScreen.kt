@@ -26,22 +26,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,11 +52,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.aprsdroid.app.R
+import org.aprsdroid.app.ui.component.ScreenScaffold
 import org.aprsdroid.app.ui.components.SymbolBadge
 
 data class SymbolCategory(@param:StringRes val nameRes: Int, val symbols: List<String>)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SymbolPickerScreen(
     initialSymbol: String,
@@ -142,48 +136,34 @@ fun SymbolPickerScreen(
     var selectedCategoryIndex by remember { mutableIntStateOf(0) }
     val currentSymbolList = categories[selectedCategoryIndex].symbols
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        stringResource(R.string.symbol_picker_title),
-                        fontWeight = FontWeight.Bold,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onCancel) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                        )
-                    }
-                },
-                actions = {
-                    FilledTonalButton(
-                        onClick = { onSaveSymbol(computedFullSymbol) },
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .height(44.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            stringResource(R.string.action_save),
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
+    ScreenScaffold(
+        onBack = onCancel,
+        titleContent = {
+            Text(
+                stringResource(R.string.symbol_picker_title),
+                fontWeight = FontWeight.Bold,
             )
+        },
+        actions = {
+            FilledTonalButton(
+                onClick = { onSaveSymbol(computedFullSymbol) },
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .height(44.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+            ) {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    stringResource(R.string.action_save),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { innerPadding ->

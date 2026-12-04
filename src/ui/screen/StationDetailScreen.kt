@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -27,6 +26,7 @@ import org.aprsdroid.app.R
 import org.aprsdroid.app.model.LogPostItem
 import org.aprsdroid.app.model.StationItem
 import org.aprsdroid.app.ui.component.PacketHistoryCard
+import org.aprsdroid.app.ui.component.ScreenScaffold
 import org.aprsdroid.app.ui.component.StationTagRow
 import org.aprsdroid.app.ui.components.SymbolBadge
 import java.util.Locale
@@ -34,7 +34,6 @@ import java.util.Locale
 private val LETTERS = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 private fun getBearing(b: Double): String = LETTERS[(((b.toInt() + 22 + 720) % 360) / 45)]
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StationDetailScreen(
     targetCall: String,
@@ -57,56 +56,42 @@ fun StationDetailScreen(
         stringResource(R.string.station_related_ssids_tab, ssidList.size),
     )
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = targetCall,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
-                        )
-                        stationItem?.let {
-                            val age = DateUtils.getRelativeTimeSpanString(context, it.ts).toString()
-                            Text(
-                                text = age,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back)
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { onOpenMap(targetCall) }) {
-                        Icon(
-                            imageVector = Icons.Default.Map,
-                            contentDescription = stringResource(R.string.action_view_on_map),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(onClick = { onSendMessage(targetCall) }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Chat,
-                            contentDescription = stringResource(R.string.action_send_message),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+    ScreenScaffold(
+        onBack = onBack,
+        titleContent = {
+            Column {
+                Text(
+                    text = targetCall,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
                 )
-            )
+                stationItem?.let {
+                    val age = DateUtils.getRelativeTimeSpanString(context, it.ts).toString()
+                    Text(
+                        text = age,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         },
-        containerColor = MaterialTheme.colorScheme.background
+        actions = {
+            IconButton(onClick = { onOpenMap(targetCall) }) {
+                Icon(
+                    imageVector = Icons.Default.Map,
+                    contentDescription = stringResource(R.string.action_view_on_map),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            IconButton(onClick = { onSendMessage(targetCall) }) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                    contentDescription = stringResource(R.string.action_send_message),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.background,
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier

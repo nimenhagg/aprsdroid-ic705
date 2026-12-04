@@ -37,10 +37,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
@@ -53,16 +53,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +80,7 @@ import androidx.core.net.toUri
 import java.util.Locale
 import org.aprsdroid.app.R
 import org.aprsdroid.app.model.StationItem
+import org.aprsdroid.app.ui.component.ScreenScaffold
 import org.aprsdroid.app.ui.component.StationTagRow
 import org.aprsdroid.app.ui.components.SymbolBadge
 import org.aprsdroid.app.ui.prefs.rememberCompactListMode
@@ -92,7 +89,6 @@ import org.aprsdroid.app.ui.prefs.setCompactListMode
 private val LETTERS = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 private fun getBearing(b: Double): String = LETTERS[(((b.toInt() + 22 + 720) % 360) / 45)]
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HubStationScreen(
     myCall: String,
@@ -134,118 +130,111 @@ fun HubStationScreen(
     LaunchedEffect(showSearch) { if (showSearch) focusRequester.requestFocus() }
     LaunchedEffect(searchQuery) { listState.scrollToItem(0) }
 
-    Scaffold(
+    ScreenScaffold(
         modifier = Modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (showSearch) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchQueryChanged,
-                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                            placeholder = { Text(stringResource(R.string.station_search_placeholder)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { onSearchQueryChanged("") }) {
-                                        Icon(Icons.Default.Close, stringResource(R.string.action_clear))
-                                    }
-                                }
+        titleContent = {
+            if (showSearch) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChanged,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                    placeholder = { Text(stringResource(R.string.station_search_placeholder)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchQueryChanged("") }) {
+                                Icon(Icons.Default.Close, stringResource(R.string.action_clear))
                             }
-                        )
-                    } else Text(
-                        text = stringResource(R.string.app_hub),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.pointerInput(Unit) {
-                            detectTapGestures(
-                                onLongPress = {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        R.string.share_diagnostic_logs_generating,
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                    org.aprsdroid.app.diagnostic.LogReportManager.shareDiagnosticReport(context)
-                                }
-                            )
+                        }
+                    }
+                )
+            } else Text(
+                text = stringResource(R.string.app_hub),
+                fontWeight = FontWeight.Bold,
+                fontSize = 19.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.pointerInput(Unit) {
+                    detectTapGestures(
+                        onLongPress = {
+                            android.widget.Toast.makeText(
+                                context,
+                                R.string.share_diagnostic_logs_generating,
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                            org.aprsdroid.app.diagnostic.LogReportManager.shareDiagnosticReport(context)
                         }
                     )
-                },
-                actions = {
-                    IconButton(onClick = { if (showSearch) closeSearch() else showSearch = true }) {
-                        Icon(
-                            if (showSearch) Icons.Default.Close else Icons.Default.Search,
-                            stringResource(if (showSearch) R.string.station_search_close else R.string.action_search)
-                        )
-                    }
-                    Box {
-                        IconButton(onClick = { showTopMenu = true }) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = stringResource(R.string.action_menu)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showTopMenu,
-                            onDismissRequest = { showTopMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.preferences)) },
-                                leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                                onClick = {
-                                    showTopMenu = false
-                                    onOpenSettings()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.setting_compact_lists)) },
-                                leadingIcon = { Icon(Icons.Default.List, contentDescription = null) },
-                                trailingIcon = {
-                                    if (compactListMode) {
-                                        Text("✓", fontWeight = FontWeight.Bold)
-                                    }
-                                },
-                                onClick = {
-                                    showTopMenu = false
-                                    setCompactListMode(context, !compactListMode)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.clear_log)) },
-                                leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
-                                onClick = {
-                                    showTopMenu = false
-                                    showClearConfirmDialog = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.share_diagnostic_logs)) },
-                                leadingIcon = { Icon(Icons.Default.BugReport, contentDescription = null) },
-                                onClick = {
-                                    showTopMenu = false
-                                    org.aprsdroid.app.diagnostic.LogReportManager.shareDiagnosticReport(context)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.about)) },
-                                leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-                                onClick = {
-                                    showTopMenu = false
-                                    showAboutDialog = true
-                                }
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                }
             )
+        },
+        actions = {
+            IconButton(onClick = { if (showSearch) closeSearch() else showSearch = true }) {
+                Icon(
+                    if (showSearch) Icons.Default.Close else Icons.Default.Search,
+                    stringResource(if (showSearch) R.string.station_search_close else R.string.action_search)
+                )
+            }
+            Box {
+                IconButton(onClick = { showTopMenu = true }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.action_menu)
+                    )
+                }
+                DropdownMenu(
+                    expanded = showTopMenu,
+                    onDismissRequest = { showTopMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.preferences)) },
+                        leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        onClick = {
+                            showTopMenu = false
+                            onOpenSettings()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.setting_compact_lists)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
+                        trailingIcon = {
+                            if (compactListMode) {
+                                Text("✓", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        onClick = {
+                            showTopMenu = false
+                            setCompactListMode(context, !compactListMode)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.clear_log)) },
+                        leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+                        onClick = {
+                            showTopMenu = false
+                            showClearConfirmDialog = true
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.share_diagnostic_logs)) },
+                        leadingIcon = { Icon(Icons.Default.BugReport, contentDescription = null) },
+                        onClick = {
+                            showTopMenu = false
+                            org.aprsdroid.app.diagnostic.LogReportManager.shareDiagnosticReport(context)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.about)) },
+                        leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                        onClick = {
+                            showTopMenu = false
+                            showAboutDialog = true
+                        }
+                    )
+                }
+            }
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
