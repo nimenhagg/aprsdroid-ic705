@@ -195,16 +195,15 @@ class ServiceNotifier {
         lastStatus = status
         if (liveStatus != null) lastLiveStatus = liveStatus
         setupChannels(ctx)
-        val isAprsService = ctx is AprsService
-        val serviceType = if (isAprsService) {
-            ForegroundServiceTypeResolver.resolve(ctx as AprsService)
+        val serviceType = if (ctx is AprsService) {
+            ForegroundServiceTypeResolver.resolve(ctx)
         } else {
             0
         }
         try {
             ServiceCompat.startForeground(ctx, SERVICE_NOTIFICATION, newNotification(ctx, status), serviceType)
         } catch (_: Exception) {
-            val fallbackType = if (isAprsService) {
+            val fallbackType = if (ctx is AprsService) {
                 ForegroundServiceTypeResolver.fallbackType()
             } else {
                 0

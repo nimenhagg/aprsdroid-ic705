@@ -473,15 +473,15 @@ private fun GoogleEmbeddedRenderer(
                         renderedStations[station.call] = station
                     }
                 } else {
-                    if (previous?.lat != station.lat || previous?.lon != station.lon) {
+                    if (previous == null || previous.lat != station.lat || previous.lon != station.lon) {
                         marker.position = GoogleLatLng(station.lat, station.lon)
                     }
-                    if (previous?.symbol != station.symbol) {
+                    if (previous == null || previous.symbol != station.symbol) {
                         marker.setIcon(symbolIcons.getOrPut(station.symbol) {
                             BitmapDescriptorFactory.fromBitmap(MapModes.symbol2bitmap(station.symbol, 48))
                         })
                     }
-                    if (previous?.comment != station.comment) {
+                    if (previous == null || previous.comment != station.comment) {
                         marker.snippet = org.aprsdroid.app.aprs.AprsCommentCleaner.clean(station.comment) ?: ""
                     }
                     renderedStations[station.call] = station

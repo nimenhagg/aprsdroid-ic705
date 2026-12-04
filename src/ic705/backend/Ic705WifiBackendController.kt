@@ -367,7 +367,7 @@ class Ic705WifiBackendController(
 
             synchronized(lock) {
                 if (stopped.get()) {
-                    newSession.close { runCatching { newDecoder?.close() } }
+                    newSession.close { runCatching { newDecoder.close() } }
                     return
                 }
                 check(session == null && decoder == null) {
