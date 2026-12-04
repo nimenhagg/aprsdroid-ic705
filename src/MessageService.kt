@@ -33,6 +33,9 @@ class MessageService(val s: AprsService) {
         Thread(runnable, "aprs-msg-io").apply { isDaemon = true }
     }
 
+    @Volatile
+    private var stopped = false
+    private val retryLock = Any()
     private val replyAckState = ReplyAckState()
 
     companion object {
@@ -131,24 +134,31 @@ class MessageService(val s: AprsService) {
 
     fun getRetryDelayMS(retrycnt: Int): Long = calculateRetryDelayMs(retrycnt)
 
-    fun scheduleNextSend(delay: Long) {
+    private fun scheduleNextSend(delay: Long): Unit = synchronized(retryLock) {
+        if (stopped) return@synchronized
         Log.d(TAG, "scheduling TX in " + (delay + 999) / 1000 + "s")
+        s.handler.removeCallbacks(pendingSender)
         s.handler.postDelayed(pendingSender, (delay + 999) / 1000 * 1000)
     }
 
-    fun stop() {
+    fun stop() = synchronized(retryLock) {
+        stopped = true
         s.handler.removeCallbacks(pendingSender)
         ioExecutor.shutdown()
     }
 
-    fun sendPendingMessages() {
+    fun sendPendingMessages(): Unit = synchronized(retryLock) {
+        if (stopped) return@synchronized
         s.handler.removeCallbacks(pendingSender)
-        ioExecutor.execute {
-            var nextRun = Long.MAX_VALUE
+        ioExecutor.execute(::scanPendingMessages)
+    }
 
-            val c = s.db.getPendingMessages(NUM_OF_RETRIES)
-            c.moveToFirst()
-            while (!c.isAfterLast) {
+    private fun scanPendingMessages() {
+        if (stopped) return
+        var nextRun = Long.MAX_VALUE
+
+        s.db.getPendingMessages(NUM_OF_RETRIES).use { c ->
+            while (!stopped && c.moveToNext()) {
                 val id = c.getLong(0)
                 val ts = c.getLong(StorageDatabase.Companion.Message.COLUMN_TS)
                 val retrycnt = c.getInt(StorageDatabase.Companion.Message.COLUMN_RETRYCNT)
@@ -177,7 +187,10 @@ class MessageService(val s: AprsService) {
                     PendingMessageAction.SEND -> {
                         val wireMsgId = replyAckState.decorateOutgoing(call, msgid)
                         val msg = s.newPacket(MessagePacket(call, text, wireMsgId))
-                        s.sendPacket(msg)
+                        synchronized(retryLock) {
+                            if (stopped) return
+                            s.sendPacket(msg)
+                        }
                         val cv = ContentValues().apply {
                             put(StorageDatabase.Companion.Message.RETRYCNT, retrycnt + 1)
                             put(StorageDatabase.Companion.Message.TS, System.currentTimeMillis())
@@ -203,16 +216,11 @@ class MessageService(val s: AprsService) {
                         nextRun = min(nextRun, tSend)
                     }
                 }
-                c.moveToNext()
             }
-            c.close()
+        }
 
-            if (nextRun != Long.MAX_VALUE) {
-                val delay = nextRun
-                s.handler.post {
-                    scheduleNextSend(delay)
-                }
-            }
+        if (nextRun != Long.MAX_VALUE) {
+            scheduleNextSend(nextRun)
         }
     }
 
