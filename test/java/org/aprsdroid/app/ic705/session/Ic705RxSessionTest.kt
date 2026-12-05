@@ -7,13 +7,16 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import org.aprsdroid.app.audio.PcmEncoding
 import org.aprsdroid.app.audio.PcmFormat
 import org.aprsdroid.app.audio.PcmSink
@@ -39,6 +42,15 @@ import org.aprsdroid.app.awaitUntil
 import org.junit.Test
 
 class Ic705RxSessionTest {
+    @Test
+    fun healthyWatchdogTickAfterFirstAudioDoesNotStartRecovery() {
+        SessionHarness(clock = TestClock()).use { harness ->
+            harness.advanceToReceiving()
+            val timeReads = harness.clockReads()
+            assertEquals(emptyList<String>(), harness.watchdogTick(1_001L))
+            assertEquals(timeReads + 1, harness.clockReads())
+        }
+    }
     @Test
     fun transmitSendsPttOnAndStreamsAudioConcurrently() {
         val harness = SessionHarness()
@@ -704,19 +716,23 @@ class Ic705RxSessionTest {
     private class SessionHarness(
         audioSink: PcmSink = NoOpPcmSink,
         wireProfile: Ic705RxWireProfile = Ic705RxWireProfile.WFVIEW,
+        private val clock: TestClock? = null,
         config: Ic705RxSessionConfig = Ic705RxSessionConfig(
             radioAddress = RADIO_ADDRESS.address,
             controlPort = RADIO_ADDRESS.port,
             username = "N0CALL",
             password = "test-password",
             autoReconnect = false,
-            timing = quietTiming(),
+            timing = if (clock == null) quietTiming() else watchdogTiming(),
         ),
         onAudioReset: (Ic705AudioReset) -> Unit = {},
     ) : AutoCloseable {
-        val factory = FakeChannelFactory()
+        val trace = CopyOnWriteArrayList<String>()
+        val factory = FakeChannelFactory(trace::add)
         val issues = CopyOnWriteArrayList<Ic705RxSessionIssue>()
-        private val controlExecutor = ScheduledThreadPoolExecutor(1).apply {
+        private val timing = config.timing
+        private val scheduler = clock?.let { ManualScheduler(timing, trace::add) }
+        private val controlExecutor = (scheduler ?: ScheduledThreadPoolExecutor(1)).apply {
             removeOnCancelPolicy = true
         }
         private val audioExecutor = ThreadPoolExecutor(
@@ -737,12 +753,20 @@ class Ic705RxSessionTest {
         val session = Ic705RxSession(
             config = config,
             audioSink = audioSink,
-            callbacks = Ic705RxSessionCallbacks(onIssue = issues::add, onAudioReset = onAudioReset),
+            callbacks = Ic705RxSessionCallbacks(
+                onStateChanged = { trace += "phase:${it.phase}:${it.failureReason}" },
+                onIssue = issues::add,
+                onAudioReset = {
+                    trace += "reset:${it.reason}"
+                    onAudioReset(it)
+                },
+                onStreamRecovery = { trace += "recovery:${it.role}:${it.outcome}:${it.attempt}:${it.ageMillis}" },
+            ),
             channelFactory = factory,
             controlExecutor = controlExecutor,
             audioExecutor = audioExecutor,
-            randomInt = { randomValues[randomIndex++] },
-            monotonicMillis = { 1_000L },
+            randomInt = { randomValues[randomIndex++ % randomValues.size] },
+            monotonicMillis = clock?.let { it::read } ?: { 1_000L },
             wireProfile = wireProfile,
         )
 
@@ -884,7 +908,34 @@ class Ic705RxSessionTest {
             controlExecutor.submit {}.get(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         }
 
+        fun clockReads(): Int = checkNotNull(clock).reads.get()
+
+        fun setTime(now: Long) {
+            checkNotNull(clock).now.set(now)
+        }
+
+        fun watchdogTask(): ManualTask = tasks(timing.watchdogPeriodMillis).single()
+
+        fun tasks(delay: Long): List<ManualTask> = checkNotNull(scheduler).activeTasks(delay)
+
+        fun runTasks(vararg tasks: ManualTask) {
+            controlExecutor.submit { tasks.forEach { it.command.run() } }
+                .get(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            drain()
+        }
+
+        fun watchdogTick(now: Long): List<String> {
+            setTime(now)
+            val traceStart = trace.size
+            runTasks(watchdogTask())
+            return trace.drop(traceStart)
+        }
+
         fun awaitConnectionInfoCount(expectedCount: Int) {
+            if (scheduler != null) {
+                drain()
+                scheduler.activeTasks(timing.connectionInfoSettleMillis).singleOrNull()?.let { runTasks(it) }
+            }
             val control = factory.channel(Ic705ChannelRole.CONTROL)
             awaitUntil(TimeUnit.SECONDS.toMillis(BARRIER_TIMEOUT_SECONDS)) {
                 drain()
@@ -912,7 +963,64 @@ class Ic705RxSessionTest {
         }
     }
 
-    private class FakeChannelFactory : Ic705DatagramChannelFactory {
+    private class TestClock {
+        val now = AtomicLong(1_000L)
+        val reads = AtomicInteger()
+
+        fun read(): Long {
+            reads.incrementAndGet()
+            return now.get()
+        }
+    }
+
+    private class ManualTask(
+        private val future: ScheduledFuture<Any?>,
+        val command: Runnable,
+        val delay: Long,
+        private val record: (String) -> Unit,
+    ) : ScheduledFuture<Any?> by future {
+        override fun cancel(mayInterruptIfRunning: Boolean): Boolean =
+            future.cancel(mayInterruptIfRunning).also { if (it) record("cancel:$delay") }
+    }
+
+    /** Park the selected timers and run their original callbacks on the real control thread. */
+    private class ManualScheduler(
+        private val timing: Ic705RxSessionTiming,
+        private val record: (String) -> Unit,
+    ) : ScheduledThreadPoolExecutor(1) {
+        private val captured = CopyOnWriteArrayList<ManualTask>()
+        private val manualDelays = setOf(
+            timing.discoveryTimeoutMillis,
+            timing.connectionInfoSettleMillis,
+            timing.initialReconnectMillis,
+        )
+
+        fun activeTasks(delay: Long): List<ManualTask> =
+            captured.filter { it.delay == delay && !it.isCancelled }
+
+        override fun scheduleWithFixedDelay(
+            command: Runnable,
+            initialDelay: Long,
+            delay: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<*> = capture(command, unit.toMillis(delay))
+
+        override fun schedule(command: Runnable, delay: Long, unit: TimeUnit): ScheduledFuture<*> {
+            val millis = unit.toMillis(delay)
+            return if (millis in manualDelays) capture(command, millis)
+            else super.schedule(command, delay, unit)
+        }
+
+        private fun capture(command: Runnable, delay: Long): ManualTask {
+            val future = super.schedule(Callable<Any?> { command.run(); null }, Long.MAX_VALUE, TimeUnit.NANOSECONDS)
+            return ManualTask(future, command, delay, record).also {
+                captured += it
+                record("schedule:$delay")
+            }
+        }
+    }
+
+    private class FakeChannelFactory(private val record: (String) -> Unit) : Ic705DatagramChannelFactory {
         private val channels = ConcurrentHashMap<Ic705ChannelRole, FakeChannel>()
         private val requestedLocalAddresses =
             ConcurrentHashMap<Ic705ChannelRole, InetSocketAddress>()
@@ -925,6 +1033,7 @@ class Ic705RxSessionTest {
         ): Ic705DatagramChannel = FakeChannel(
             role = role,
             onDatagram = onDatagram,
+            record = record,
             localPort = when (role) {
                 Ic705ChannelRole.CONTROL -> 41_001
                 Ic705ChannelRole.CIV -> 41_002
@@ -961,6 +1070,7 @@ class Ic705RxSessionTest {
         override val role: Ic705ChannelRole,
         private val onDatagram: (Ic705ReceivedDatagram) -> Unit,
         override val localPort: Int,
+        private val record: (String) -> Unit,
     ) : Ic705DatagramChannel {
         var sendStarted: CountDownLatch? = null
             private set
@@ -1000,6 +1110,12 @@ class Ic705RxSessionTest {
                 check(released.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             }
             sentPackets += data.copyOf()
+            val type = when (data.size) {
+                Ic705HandshakeCodec.PING_PACKET_SIZE -> "ping"
+                Ic705ControlPacketCodec.PACKET_SIZE -> Ic705WireByteOrder.readUInt16Le(data, 0x04).toString()
+                else -> if (looksLikeAudioPayload(data)) "audio" else "size-${data.size}"
+            }
+            record("send:$role:$type")
         }
 
         fun emit(data: ByteArray) {
@@ -1013,6 +1129,7 @@ class Ic705RxSessionTest {
         }
 
         override fun close() {
+            record("close:$role")
             isOpen = false
         }
     }
@@ -1096,6 +1213,21 @@ class Ic705RxSessionTest {
             connectionInfoRetryMillis = 30_000L,
             initialReconnectMillis = 30_000L,
             maximumReconnectMillis = 30_000L,
+        )
+
+        fun watchdogTiming() = quietTiming().copy(
+            discoveryPeriodMillis = 31_001L,
+            discoveryTimeoutMillis = 31_002L,
+            pingPeriodMillis = 31_003L,
+            idleCheckPeriodMillis = 31_004L,
+            watchdogPeriodMillis = 31_005L,
+            initialReconnectMillis = 31_006L,
+            maximumReconnectMillis = 31_006L,
+            channelTimeoutMillis = 100L,
+            civChannelTimeoutMillis = 100L,
+            audioChannelTimeoutMillis = 100L,
+            audioPostTxGraceMillis = 30L,
+            streamRecoveryResponseMillis = 20L,
         )
 
         fun loginAccepted(
