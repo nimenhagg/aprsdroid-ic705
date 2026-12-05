@@ -46,12 +46,13 @@ fn dedup_window_samples(sample_rate_hz: u32) -> u64 {
 mod android_jni {
     use super::DecoderState;
     use graywolfmodem::types::{MAX_SAMPLES_PER_SEC, MIN_SAMPLES_PER_SEC};
+    use jni::errors::{Result, ThrowRuntimeExAndDefault};
     use jni::objects::{JObject, JShortArray};
+    use jni::strings::JNIString;
     use jni::sys::{jint, jlong, jobjectArray};
-    use jni::JNIEnv;
+    use jni::{Env, EnvUnowned};
     use std::collections::HashMap;
     use std::panic::{catch_unwind, AssertUnwindSafe};
-    use std::ptr;
     use std::sync::atomic::{AtomicI64, Ordering};
     use std::sync::{Mutex, OnceLock};
 
@@ -62,145 +63,121 @@ mod android_jni {
         DECODERS.get_or_init(|| Mutex::new(HashMap::new()))
     }
 
-    fn throw(env: &mut JNIEnv<'_>, class: &str, message: &str) {
-        let _ = env.throw_new(class, message);
+    fn throw(env: &mut Env<'_>, class: &str, message: &str) -> Result<()> {
+        let class = env.find_class(JNIString::from(class))?;
+        env.throw_new(class, JNIString::from(message))
     }
 
     #[no_mangle]
     pub extern "system" fn Java_org_aprsdroid_app_audio_GraywolfNative_nativeCreate(
-        mut env: JNIEnv<'_>,
+        mut env: EnvUnowned<'_>,
         _this: JObject<'_>,
         sample_rate_hz: jint,
     ) -> jlong {
-        if sample_rate_hz < MIN_SAMPLES_PER_SEC as jint
-            || sample_rate_hz > MAX_SAMPLES_PER_SEC as jint
-        {
-            throw(
-                &mut env,
-                "java/lang/IllegalArgumentException",
-                "Graywolf sample rate is outside the supported range",
-            );
-            return 0;
-        }
-
-        let state = match catch_unwind(AssertUnwindSafe(|| DecoderState::new(sample_rate_hz as u32))) {
-            Ok(state) => state,
-            Err(_) => {
+        env.with_env(|env| -> Result<jlong> {
+            if sample_rate_hz < MIN_SAMPLES_PER_SEC as jint
+                || sample_rate_hz > MAX_SAMPLES_PER_SEC as jint
+            {
                 throw(
-                    &mut env,
-                    "java/lang/IllegalStateException",
-                    "Graywolf decoder initialization panicked",
-                );
-                return 0;
+                    env,
+                    "java/lang/IllegalArgumentException",
+                    "Graywolf sample rate is outside the supported range",
+                )?;
+                return Ok(0);
             }
-        };
 
-        let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-        let mut guard = decoders().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.insert(handle, state);
-        handle as jlong
+            let state = match catch_unwind(AssertUnwindSafe(|| DecoderState::new(sample_rate_hz as u32))) {
+                Ok(state) => state,
+                Err(_) => {
+                    throw(
+                        env,
+                        "java/lang/IllegalStateException",
+                        "Graywolf decoder initialization panicked",
+                    )?;
+                    return Ok(0);
+                }
+            };
+
+            let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+            let mut guard = decoders().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.insert(handle, state);
+            Ok(handle as jlong)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
     }
 
     #[no_mangle]
     pub extern "system" fn Java_org_aprsdroid_app_audio_GraywolfNative_nativeProcess(
-        mut env: JNIEnv<'_>,
+        mut env: EnvUnowned<'_>,
         _this: JObject<'_>,
         handle: jlong,
         samples: JShortArray<'_>,
         offset: jint,
         length: jint,
     ) -> jobjectArray {
-        if handle <= 0 || offset < 0 || length < 0 {
-            throw(
-                &mut env,
-                "java/lang/IllegalArgumentException",
-                "Invalid Graywolf decoder handle or PCM range",
-            );
-            return ptr::null_mut();
-        }
+        env.with_env(|env| -> Result<jobjectArray> {
+            if handle <= 0 || offset < 0 || length < 0 {
+                throw(
+                    env,
+                    "java/lang/IllegalArgumentException",
+                    "Invalid Graywolf decoder handle or PCM range",
+                )?;
+                return Ok(std::ptr::null_mut());
+            }
 
-        let array_length = match env.get_array_length(&samples) {
-            Ok(value) => value,
-            Err(_) => return ptr::null_mut(),
-        };
-        if offset > array_length || length > array_length - offset {
-            throw(
-                &mut env,
-                "java/lang/IndexOutOfBoundsException",
-                "PCM range exceeds the supplied ShortArray",
-            );
-            return ptr::null_mut();
-        }
+            let array_length = samples.len(env)?;
+            if offset as usize > array_length || length as usize > array_length - offset as usize {
+                throw(
+                    env,
+                    "java/lang/IndexOutOfBoundsException",
+                    "PCM range exceeds the supplied ShortArray",
+                )?;
+                return Ok(std::ptr::null_mut());
+            }
 
-        let mut pcm = vec![0i16; length as usize];
-        if env
-            .get_short_array_region(&samples, offset, pcm.as_mut_slice())
-            .is_err()
-        {
-            return ptr::null_mut();
-        }
+            let mut pcm = vec![0i16; length as usize];
+            samples.get_region(env, offset, &mut pcm)?;
 
-        let mut guard = decoders().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let frame_result = {
+            let mut guard = decoders().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let Some(state) = guard.get_mut(&(handle as i64)) else {
                 drop(guard);
                 throw(
-                    &mut env,
+                    env,
                     "java/lang/IllegalStateException",
                     "Graywolf decoder handle is closed or unknown",
-                );
-                return ptr::null_mut();
+                )?;
+                return Ok(std::ptr::null_mut());
             };
-            catch_unwind(AssertUnwindSafe(|| state.process(&pcm)))
-        };
-
-        let frames = match frame_result {
-            Ok(frames) => frames,
-            Err(_) => {
-                guard.remove(&(handle as i64));
-                drop(guard);
-                throw(
-                    &mut env,
-                    "java/lang/IllegalStateException",
-                    "Graywolf decoder processing panicked; decoder was discarded",
-                );
-                return ptr::null_mut();
-            }
-        };
-        drop(guard);
-
-        let byte_array_class = match env.find_class("[B") {
-            Ok(class) => class,
-            Err(_) => return ptr::null_mut(),
-        };
-        let output = match env.new_object_array(
-            frames.len() as jint,
-            byte_array_class,
-            JObject::null(),
-        ) {
-            Ok(array) => array,
-            Err(_) => return ptr::null_mut(),
-        };
-
-        for (index, frame) in frames.iter().enumerate() {
-            let byte_array = match env.byte_array_from_slice(frame) {
-                Ok(array) => array,
-                Err(_) => return ptr::null_mut(),
+            let frames = match catch_unwind(AssertUnwindSafe(|| state.process(&pcm))) {
+                Ok(frames) => frames,
+                Err(_) => {
+                    guard.remove(&(handle as i64));
+                    drop(guard);
+                    throw(
+                        env,
+                        "java/lang/IllegalStateException",
+                        "Graywolf decoder processing panicked; decoder was discarded",
+                    )?;
+                    return Ok(std::ptr::null_mut());
+                }
             };
-            if env
-                .set_object_array_element(&output, index as jint, byte_array)
-                .is_err()
-            {
-                return ptr::null_mut();
-            }
-        }
+            drop(guard);
 
-        output.into_raw()
+            let byte_array_class = env.find_class(jni::jni_str!("[B"))?;
+            let output = env.new_object_array(frames.len() as jint, byte_array_class, JObject::null())?;
+            for (index, frame) in frames.iter().enumerate() {
+                let byte_array = env.byte_array_from_slice(frame)?;
+                output.set_element(env, index, &byte_array)?;
+                env.delete_local_ref(byte_array);
+            }
+            Ok(output.into_raw())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
     }
 
     #[no_mangle]
     pub extern "system" fn Java_org_aprsdroid_app_audio_GraywolfNative_nativeDestroy(
-        _env: JNIEnv<'_>,
+        _env: EnvUnowned<'_>,
         _this: JObject<'_>,
         handle: jlong,
     ) {

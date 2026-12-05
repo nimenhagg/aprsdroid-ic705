@@ -7,8 +7,8 @@ LOCKFILE="$ROOT/native/graywolf-jni/Cargo.lock"
 
 test -s "$LOCKFILE" || { echo "Missing committed Graywolf Cargo.lock: $LOCKFILE" >&2; exit 2; }
 
-export GRAYWOLF_VERSION="0.14.13"
-export GRAYWOLF_GIT_COMMIT="34cd0111"
+export GRAYWOLF_VERSION="0.14.14"
+export GRAYWOLF_GIT_COMMIT="b589e686"
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
 
 cargo test \

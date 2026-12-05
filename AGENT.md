@@ -7,11 +7,11 @@
 | 项目 | 当前值 |
 | --- | --- |
 | 最新 GitHub Release | `Mod-v2.8.0` |
-| Android | minSdk 28 / compileSdk 37 / targetSdk 37 |
-| Build | Gradle 9.7.0 / AGP 9.3.1 / Java 17 |
-| Kotlin / Compose Compiler | 2.4.20 |
-| Graywolf RX | 0.14.13，commit `34cd0111b7a40e7d91607699b7b4dd188574970a` |
-| MapLibre | 13.5.1 |
+| Android | minSdk 28 / compileSdk 37.2 / targetSdk 37 |
+| Build | Gradle 9.8.1 / AGP 9.4.1 / Java 17 |
+| Kotlin / Compose Compiler | 2.5.0 |
+| Graywolf RX | 0.14.14，commit `b589e68654f40903d005c9df38640a2be7c287b4` |
+| MapLibre | 13.8.0 |
 | Application ID | Release: `me.nimenhagg.aprsdroidic705mod`; Debug Canary: `me.nimenhagg.aprsdroidic705mod.debug` |
 
 README 必须区分 Latest release 与 Current main；未发布能力不得写成稳定版能力。正式 Release 当前为 ARM64/ARMv7 OpenGL。

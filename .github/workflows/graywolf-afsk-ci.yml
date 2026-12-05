@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - 'native/graywolf-jni/**'
+      - 'rust-toolchain.toml'
       - 'src/audio/**'
       - 'src/backend/**'
       - 'src/ic705/backend/**'
@@ -43,7 +44,7 @@ jobs:
           fi
 
       - name: Set up JDK 17
-        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -64,7 +65,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             native/graywolf-jni/target
-          key: graywolf-rust-v4-${{ runner.os }}-${{ hashFiles('native/graywolf-jni/Cargo.toml', 'native/graywolf-jni/Cargo.lock', '.github/scripts/test_graywolf_loopback.sh') }}
+          key: graywolf-rust-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'native/graywolf-jni/Cargo.toml', 'native/graywolf-jni/Cargo.lock', '.github/scripts/test_graywolf_loopback.sh') }}
 
       - name: Run synthetic Graywolf production-rate loopbacks
         run: |
@@ -144,7 +145,7 @@ jobs:
           ls -lh graywolf-ci-apks
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: graywolf-afsk-rx-apk
           path: |

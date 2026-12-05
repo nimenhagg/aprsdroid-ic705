@@ -10,10 +10,10 @@ name = "aprs_graywolf"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-graywolfmodem = { package = "graywolf-demod", git = "https://github.com/chrissnell/graywolf.git", rev = "34cd0111b7a40e7d91607699b7b4dd188574970a" }
+graywolfmodem = { package = "graywolf-demod", git = "https://github.com/chrissnell/graywolf.git", rev = "b589e68654f40903d005c9df38640a2be7c287b4" }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22.4"
 
 [profile.release]
 opt-level = 3

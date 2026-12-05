@@ -6,7 +6,7 @@ OUTPUT="${2:-$ROOT/build/generated/hamlibJniLibs/$ABI/libhamlib.so}"
 HAMLIB_VERSION="4.7.2"
 HAMLIB_REV="40f63488fe0bd751b147f48d62fd217bf53713a0"
 HAMLIB_REPO="https://github.com/Hamlib/Hamlib.git"
-NDK_VERSION="28.2.13676358"
+NDK_VERSION="30.0.16248370"
 ANDROID_API=28
 case "$ABI" in
  arm64-v8a) HOST="aarch64-linux-android"; CLANG_TRIPLE="aarch64-linux-android" ;;

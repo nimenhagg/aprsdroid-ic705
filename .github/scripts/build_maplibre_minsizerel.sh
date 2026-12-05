@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-13.5.1}"
+VERSION="${1:-13.8.0}"
 ABI="${2:-arm64-v8a}"
 OUTPUT="${3:-$PWD/libmaplibre.so}"
-NDK_VERSION="28.2.13676358"
-MAPLIBRE_REV="f0bd259b53f5dda65cd092cc5f6ff15d4d9d2d83"
+NDK_VERSION="30.0.16248370"
+MAPLIBRE_REV="d2a1ce968cb73340cf29426fe101f6f9363fe25d"
 
 case "$ABI" in
   arm64-v8a|armeabi-v7a|x86|x86_64) ;;
@@ -82,7 +82,18 @@ new = '$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:'
 count = s.count(old)
 if count < 1:
     raise SystemExit('Android wrapper Release flag anchors not found')
-wrapper.write_text(s.replace(old, new))
+s = s.replace(old, new)
+
+# Upstream 13.8.0 puts the version script behind its own configuration gate.
+export_configs = 'set(_export_configs "$<CONFIG:Release>")'
+if export_configs not in s:
+    raise SystemExit('Android wrapper symbol export config anchor not found')
+s = s.replace(
+    export_configs,
+    'set(_export_configs "$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>")',
+    1,
+)
+wrapper.write_text(s)
 print(f'Extended {count} Android wrapper Release flags to MinSizeRel')
 PY
 

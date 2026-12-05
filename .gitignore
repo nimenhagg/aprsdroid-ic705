@@ -2,6 +2,7 @@
 *.swp
 *~
 .gradle/
+.kotlin/
 build/
 bin
 gen

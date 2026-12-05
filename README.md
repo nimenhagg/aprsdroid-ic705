@@ -63,7 +63,7 @@
 | 正式 APK | ARM64 OpenGL、ARMv7 OpenGL、x86 OpenGL/Vulkan、x86_64 OpenGL/Vulkan |
 | 电台 | Icom WLAN 电台（IC-705 等）或通过 USB OTG / 声卡连接的 Hamlib 支持电台 |
 | 默认控制端口 | UDP `50001`（WLAN 模式） |
-| 构建环境 | JDK 17、Android SDK API 37 |
+| 构建环境 | JDK 17、Android SDK API 37.2 |
 
 源码还保留 ARM64 Vulkan flavor；当前正式本地 AFSK RX 只支持 ARM64/ARMv7。x86 / x86_64 包面向模拟器等 Intel/AMD 平台，可直接构建，但不属于本地 AFSK RX 的正式支持 ABI。
 
@@ -138,7 +138,7 @@
 
 ### 从源码构建
 
-要求 JDK 17、Android SDK API 37、Rust/Cargo、`protoc`。Graywolf Android helper 使用 NDK `28.2.13676358`；缺失时脚本可通过 sdkmanager 安装。
+要求 JDK 17、Android SDK API 37.2、Rust/Cargo 1.100.1、`protoc`。Graywolf Android helper 使用 NDK `30.0.16248370`；缺失时脚本可通过 sdkmanager 安装。
 
 ```bash
 git clone https://github.com/nimenhagg/aprsdroid-ic705.git
@@ -158,7 +158,7 @@ bash .github/scripts/build_graywolf_android.sh armeabi-v7a
 
 Graywolf 的 `Cargo.lock` 已提交，native 构建使用 `--locked`。Windows 可通过 WSL / Git Bash / CI 运行 Bash helper。
 
-主要版本基线：AGP 9.3.1、Gradle 9.7.0、Kotlin/Compose Compiler 2.4.20、Compose BOM 2026.08.00、Material 1.14.0、OkHttp 5.3.0、Navigation Compose 2.10.0、MapLibre Native 13.5.1、Graywolf 0.14.13、NDK 28.2.13676358。
+主要版本基线：AGP 9.4.1、Gradle 9.8.1、Kotlin/Compose Compiler 2.5.0、Compose BOM 2026.12.00、Material 1.14.0、OkHttp 5.5.1、Navigation Compose 2.10.2、MapLibre Native 13.8.0、Graywolf 0.14.14、NDK 30.0.16248370。
 
 详细架构约束见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；维护规范见 [AGENT.md](AGENT.md)；长期路线见 [ROADMAP.md](ROADMAP.md)。
 
@@ -201,7 +201,7 @@ APRSdroid Mod is an unofficial APRSdroid fork adding direct Icom IC-705 WLAN APR
 - Target Android 17 / API 37
 - Official APKs: ARM64 OpenGL, ARMv7 OpenGL, x86 OpenGL/Vulkan and x86_64 OpenGL/Vulkan. The x86/x86_64 builds target emulators and Intel/AMD platforms; local AFSK RX is officially supported on ARM64/ARMv7 only.
 - Radios: Icom WLAN radios (IC-705, etc.) or USB OTG/soundcard radios supported by Hamlib
-- JDK 17 / Gradle 9.7.0 / AGP 9.3.1
+- JDK 17 / Gradle 9.8.1 / AGP 9.4.1
 
 Download official builds from [GitHub Releases](https://github.com/nimenhagg/aprsdroid-ic705/releases).
 

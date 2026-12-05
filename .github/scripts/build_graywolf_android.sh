@@ -4,10 +4,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ABI="${1:-arm64-v8a}"
 OUTPUT="${2:-$ROOT/build/generated/rustJniLibs/$ABI/libaprs_graywolf.so}"
-NDK_VERSION="28.2.13676358"
+NDK_VERSION="30.0.16248370"
 ANDROID_API=27
-GRAYWOLF_VERSION="0.14.13"
-GRAYWOLF_REV="34cd0111b7a40e7d91607699b7b4dd188574970a"
+GRAYWOLF_VERSION="0.14.14"
+GRAYWOLF_REV="b589e68654f40903d005c9df38640a2be7c287b4"
 
 case "$ABI" in
   arm64-v8a)

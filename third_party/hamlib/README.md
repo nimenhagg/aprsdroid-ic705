@@ -3,7 +3,7 @@
 Pinned upstream: Hamlib **4.7.2**, commit `40f63488fe0bd751b147f48d62fd217bf53713a0`.
 License: LGPL-2.1-or-later. Upstream: https://github.com/Hamlib/Hamlib
 
-Android builds use NDK `28.2.13676358`, API 28, `--without-libusb`, and formal
+Android builds use NDK `30.0.16248370`, API 28, `--without-libusb`, and formal
 release ABIs `arm64-v8a` / `armeabi-v7a`. No prebuilt Hamlib binary is committed.
 CI builds the pinned revision with `.github/scripts/build_hamlib_android.sh`,
 checks 16 KiB ELF alignment, normalizes the generated library SONAME to

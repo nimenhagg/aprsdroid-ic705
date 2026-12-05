@@ -47,7 +47,7 @@ Bluetooth SCO 8 kHz ───────────┘
 
 约束：
 
-- Graywolf 依赖由 `native/graywolf-jni/Cargo.toml` 固定到 `graywolf-demod 0.14.13` 对应 upstream commit `34cd0111b7a40e7d91607699b7b4dd188574970a`；`native/graywolf-jni/Cargo.lock` 必须提交，synthetic 与 Android native 构建必须使用 `--locked`。升级时必须显式改 pin、审查 lockfile diff，并重新跑 synthetic/native/APK gate。
+- Graywolf 依赖由 `native/graywolf-jni/Cargo.toml` 固定到 `graywolf-demod 0.14.14` 对应 upstream commit `b589e68654f40903d005c9df38640a2be7c287b4`；`native/graywolf-jni/Cargo.lock` 必须提交，synthetic 与 Android native 构建必须使用 `--locked`。升级时必须显式改 pin、审查 lockfile diff，并重新跑 synthetic/native/APK gate。
 - `FeedableAfskDecoder` 是生产本地 PCM RX 的统一入口。native library 缺失、ABI 不匹配、初始化失败或 processing exception 必须显式失败，不得偷偷创建 legacy decoder。
 - 生产 `src/` 不得重新引用 `Afsk1200Demodulator`、旧 multimon `AudioBufferProcessor` / `PacketCallback` 或 `loadLibrary("multimon")`；专项 CI 会硬性扫描。
 - 旧 `jsoundmodem` / `Afsk1200Modulator` 目前只允许用于 **TX AFSK PCM 生成**与 host-JVM 测试辅助；在 TX 稳定且没有独立迁移理由时不要为了“全 Rust”重写发送链。
@@ -266,7 +266,7 @@ MapLibre 与 Google `MapView` 跟随 Compose destination / 宿主 Lifecycle；�
 
 `MapAct` / `GoogleMapAct` 只保留给坐标选择器和兼容入口，不应重新成为四个一级页面的默认导航实现。
 
-正式 ARM64/ARMv7 OpenGL APK 使用官方 MapLibre 13.5.1 AAR 的 Java/Kotlin API、资源和依赖，并在 Release CI 中以同版本源码构建的 `MinSizeRel` + IPO/LTO `libmaplibre.so` 替换对应 ABI 原生库。不要把这描述成项目维护了独立 MapLibre fork。
+正式 ARM64/ARMv7 OpenGL APK 使用官方 MapLibre 13.8.0 AAR 的 Java/Kotlin API、资源和依赖，并在 Release CI 中以同版本源码构建的 `MinSizeRel` + IPO/LTO `libmaplibre.so` 替换对应 ABI 原生库。不要把这描述成项目维护了独立 MapLibre fork。
 
 OSM 必须保留可识别 User-Agent 与可点击的 `© OpenStreetMap contributors`；不得批量抓取/预取整个区域瓦片。
 
