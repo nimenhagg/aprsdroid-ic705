@@ -39,33 +39,6 @@ class HubViewModel(
     private val _uiState = MutableStateFlow(HubUiState())
     val uiState: StateFlow<HubUiState> = _uiState.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            bus.isServiceRunning.collect { running ->
-                _uiState.update {
-                    it.copy(
-                        isRunning = running,
-                        serviceStatus = currentServiceStatus(running)
-                    )
-                }
-            }
-        }
-        viewModelScope.launch {
-            bus.liveStatus.collect {
-                _uiState.update {
-                    it.copy(
-                        serviceStatus = currentServiceStatus(_uiState.value.isRunning)
-                    )
-                }
-            }
-        }
-        viewModelScope.launch {
-            bus.packetEvents.collect {
-                refresh()
-            }
-        }
-    }
-
     private fun callSsid(): String {
         return (prefs as? PrefsWrapper)?.getCallSsid() ?: run {
             val call = prefs.getString("callsign", "").trim().uppercase(Locale.US)
@@ -114,6 +87,34 @@ class HubViewModel(
             _uiState.update { it.copy(isSearching = false) }
         }
     )
+
+    init {
+        viewModelScope.launch {
+            bus.isServiceRunning.collect { running ->
+                _uiState.update {
+                    it.copy(
+                        isRunning = running,
+                        serviceStatus = currentServiceStatus(running)
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            bus.liveStatus.collect {
+                _uiState.update {
+                    it.copy(
+                        serviceStatus = currentServiceStatus(_uiState.value.isRunning)
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            bus.packetVersion.collect { version ->
+                if (version == 0L) return@collect
+                refresh()
+            }
+        }
+    }
 
     fun refresh(includeStations: Boolean = true) {
         refreshQueue.refresh(Request(includeStations, _uiState.value.searchQuery.trim()))

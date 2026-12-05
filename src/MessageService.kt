@@ -171,18 +171,7 @@ class MessageService(val s: AprsService) {
                 when (pendingMessageAction(retrycnt, NUM_OF_RETRIES, tSend)) {
                     PendingMessageAction.ABORT -> {
                         s.db.updateMessageType(id, StorageDatabase.Companion.Message.TYPE_OUT_ABORTED)
-                        val callSsid = s.prefs.getCallSsid()
-                        s.handler.post {
-                            ServiceEventBus.postMessageEvent(
-                                AprsMessageEvent(
-                                    destination = call,
-                                    sender = callSsid,
-                                    body = text,
-                                    isOutgoing = true,
-                                    timestamp = System.currentTimeMillis(),
-                                )
-                            )
-                        }
+                        ServiceEventBus.invalidateConversation(call)
                     }
                     PendingMessageAction.SEND -> {
                         val wireMsgId = replyAckState.decorateOutgoing(call, msgid)
@@ -196,18 +185,7 @@ class MessageService(val s: AprsService) {
                             put(StorageDatabase.Companion.Message.TS, System.currentTimeMillis())
                         }
                         s.db.updateMessage(id, cv)
-                        val callSsid = s.prefs.getCallSsid()
-                        s.handler.post {
-                            ServiceEventBus.postMessageEvent(
-                                AprsMessageEvent(
-                                    destination = call,
-                                    sender = callSsid,
-                                    body = text,
-                                    isOutgoing = true,
-                                    timestamp = System.currentTimeMillis(),
-                                )
-                            )
-                        }
+                        ServiceEventBus.invalidateConversation(call)
                         nextRun = min(nextRun, getRetryDelayMS(retrycnt + 1))
                     }
                     PendingMessageAction.WAIT -> {

@@ -1,15 +1,14 @@
 package org.aprsdroid.app.ui.viewmodel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import org.aprsdroid.app.data.repository.LatestQuery
 import org.aprsdroid.app.data.repository.StationDetailsSource
 import org.aprsdroid.app.model.LogPostItem
 import org.aprsdroid.app.model.StationItem
@@ -29,7 +28,7 @@ data class StationUiState(
 
 /**
  * ViewModel managing station detail data, SSID alternates, and post history.
- * Employs conflated Channel batching to prevent UI jank during high-throughput packet bursts.
+ * Batches refreshes to prevent UI jank during high-throughput packet bursts.
  */
 class StationViewModel(
     private val repository: StationDetailsSource,
@@ -39,32 +38,34 @@ class StationViewModel(
     private val _uiState = MutableStateFlow(StationUiState())
     val uiState: StateFlow<StationUiState> = _uiState.asStateFlow()
 
-    private val refreshChannel = Channel<Pair<String, String>>(Channel.CONFLATED)
+    private data class Request(val targetCall: String, val myCall: String)
+
+    private val selected = MutableStateFlow(Request("", ""))
+    private val refreshQueue = LatestQuery(
+        scope = viewModelScope,
+        initialRequest = selected.value,
+        query = { request -> repository.getStationDetails(request.targetCall, request.myCall) },
+        onResult = { details, request ->
+            if (selected.value == request) {
+                _uiState.value = StationUiState(
+                    targetCall = request.targetCall,
+                    stationItem = details.stationItem,
+                    ssidList = details.ssidList,
+                    postList = details.postList,
+                    myLat = details.myLat,
+                    myLon = details.myLon,
+                )
+            }
+        },
+        onFailure = { Log.e("APRSdroid.Station", "Station query failed", it) },
+    )
 
     init {
         viewModelScope.launch {
-            for (query in refreshChannel) {
-                // 250ms batching window: fold bursts into a single query
-                delay(250L)
-                var latest = query
-                while (true) {
-                    val next = refreshChannel.tryReceive().getOrNull() ?: break
-                    latest = next
-                }
-                executeQuery(latest.first, latest.second)
-            }
-        }
-        viewModelScope.launch {
-            bus.packetEvents.collect { event ->
-                val current = _uiState.value
-                val target = current.targetCall
-                if (target.isNotEmpty()) {
-                    val baseTarget = target.split("-")[0]
-                    if (event.callsign.isEmpty() ||
-                        event.callsign.equals(target, ignoreCase = true) ||
-                        event.callsign.startsWith(baseTarget, ignoreCase = true)
-                    ) {
-                        requestRefresh(target, "")
+            selected.collectLatest { request ->
+                if (request.targetCall.isNotEmpty()) {
+                    bus.stationChanges(request.targetCall).collect {
+                        if (selected.value == request) refreshQueue.refresh(request)
                     }
                 }
             }
@@ -73,20 +74,12 @@ class StationViewModel(
 
     fun requestRefresh(targetCall: String, myCall: String) {
         if (targetCall.isBlank()) return
-        refreshChannel.trySend(targetCall to myCall)
-    }
-
-    private suspend fun executeQuery(targetCall: String, myCall: String) {
-        val details = repository.getStationDetails(targetCall, myCall)
-        _uiState.update {
-            it.copy(
-                targetCall = targetCall,
-                stationItem = details.stationItem,
-                ssidList = details.ssidList,
-                postList = details.postList,
-                myLat = details.myLat,
-                myLon = details.myLon,
-            )
+        val request = Request(targetCall, myCall)
+        if (selected.value == request) {
+            refreshQueue.refresh(request)
+        } else {
+            if (selected.value.targetCall != targetCall) _uiState.value = StationUiState(targetCall = targetCall)
+            selected.value = request
         }
     }
 }

@@ -44,7 +44,8 @@ class MapViewModel(
 
     init {
         viewModelScope.launch {
-            bus.packetEvents.collect {
+            bus.packetVersion.collect { version ->
+                if (version == 0L) return@collect
                 if (visible) refresh()
             }
         }

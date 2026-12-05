@@ -26,18 +26,7 @@ class LogViewModel(
     private val _uiState = MutableStateFlow(LogUiState())
     val uiState: StateFlow<LogUiState> = _uiState.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            bus.isServiceRunning.collect { running ->
-                _uiState.update { it.copy(isRunning = running) }
-            }
-        }
-        viewModelScope.launch {
-            bus.packetEvents.collect {
-                refresh()
-            }
-        }
-    }
+    private var filter: String? = null
 
     private val refreshQueue = LatestQuery<String?, List<LogPostItem>>(
         scope = viewModelScope,
@@ -54,7 +43,22 @@ class LogViewModel(
         onFailure = { Log.e("APRSdroid.LogViewModel", "Log query failed", it) }
     )
 
+    init {
+        viewModelScope.launch {
+            bus.isServiceRunning.collect { running ->
+                _uiState.update { it.copy(isRunning = running) }
+            }
+        }
+        viewModelScope.launch {
+            bus.packetVersion.collect { version ->
+                if (version == 0L) return@collect
+                refresh(filter)
+            }
+        }
+    }
+
     fun refresh(filter: String? = null) {
+        this.filter = filter
         refreshQueue.refresh(filter)
     }
 

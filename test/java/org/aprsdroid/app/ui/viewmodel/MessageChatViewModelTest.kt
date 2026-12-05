@@ -2,6 +2,7 @@ package org.aprsdroid.app.ui.viewmodel
 
 import android.content.ContentValues
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -52,6 +53,8 @@ class MessageChatViewModelTest {
         var updatedValues: ContentValues? = null
         var updatedType: Int? = null
 
+        var afterRead: suspend () -> Unit = {}
+
         val messages = mutableListOf(
             MessageItem(
                 id = 1L,
@@ -69,7 +72,9 @@ class MessageChatViewModelTest {
 
         override suspend fun getMessages(call: String): List<MessageItem> {
             queryCount++
-            return messages.filter { it.call.equals(call, ignoreCase = true) }
+            val snapshot = messages.filter { it.call.equals(call, ignoreCase = true) }
+            afterRead()
+            return snapshot
         }
 
         override suspend fun deleteMessage(id: Long) {
@@ -219,4 +224,44 @@ class MessageChatViewModelTest {
         advanceUntilIdle()
         assertEquals(3, fakeSource.queryCount)
     }
+
+    @Test
+    fun catchesUpAfterBurstDuringBlockedQueryAndKeepsNewTarget() = runTest(testScheduler) {
+        val bus = ServiceEventBus()
+        val source = FakeMessageSource()
+        val firstRead = CompletableDeferred<Unit>()
+        val unblock = CompletableDeferred<Unit>()
+        source.afterRead = {
+            if (firstRead.complete(Unit)) unblock.await()
+        }
+        val model = MessageChatViewModel(source, bus).also { viewModel = it }
+        model.refresh("BG1ABC")
+        firstRead.await()
+
+        val original = source.messages.single()
+        repeat(100) {
+            source.messages[0] = original.copy(retryCnt = it + 1)
+            bus.invalidateConversation("BG1ABC")
+        }
+        unblock.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(100, model.uiState.value.messages.single().retryCnt)
+        assertEquals(2, source.queryCount)
+
+        val previousRead = CompletableDeferred<Unit>()
+        val releasePreviousRead = CompletableDeferred<Unit>()
+        source.afterRead = {
+            if (previousRead.complete(Unit)) releasePreviousRead.await()
+        }
+        bus.invalidateConversation("BG1ABC")
+        previousRead.await()
+        source.messages.add(original.copy(id = 2L, call = "VR2XYZ"))
+        model.refresh("VR2XYZ")
+        assertEquals("VR2XYZ", model.uiState.value.targetCall)
+        assertEquals(emptyList<MessageItem>(), model.uiState.value.messages)
+        releasePreviousRead.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("VR2XYZ", model.uiState.value.messages.single().call)
+    }
+
 }

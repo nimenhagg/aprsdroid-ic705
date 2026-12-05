@@ -8,7 +8,6 @@ import java.util.ArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.aprsdroid.app.service.ServiceEventBus
@@ -53,8 +52,7 @@ abstract class MapLoaderBase(
         packetCollector?.cancel()
         packetCollector = lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                loadCurrentStations()
-                eventBus.packetEvents.conflate().collect {
+                eventBus.packetVersion.collect {
                     loadCurrentStations()
                 }
             }

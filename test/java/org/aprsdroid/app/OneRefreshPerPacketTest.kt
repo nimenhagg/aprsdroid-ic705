@@ -91,7 +91,7 @@ class OneRefreshPerPacketTest {
     }
 
     @Test
-    fun priorPacketDoesNotTriggerQueryOnNewSubscriberWhenReplayZero() = runTest(testScheduler) {
+    fun priorPersistedPacketTriggersOneQueryForNewSubscriber() = runTest(testScheduler) {
         val bus = ServiceEventBus()
         val source = TrackingHubStationSource()
         val prefs = TestPreferenceStore()
@@ -110,9 +110,7 @@ class OneRefreshPerPacketTest {
         viewModel = HubViewModel(source, prefs, bus)
         advanceUntilIdle()
 
-        // With replay = 0, no old packet is delivered, so queryCount is 0.
-        // If replay was >= 1, the old packet would be delivered, triggering queryCount == 1.
-        assertEquals(0, source.queryCount)
+        assertEquals(1, source.queryCount)
 
         // Then posting 1 new packet triggers exactly 1 query
         bus.postPacketEvent(
@@ -124,6 +122,6 @@ class OneRefreshPerPacketTest {
             )
         )
         advanceUntilIdle()
-        assertEquals(1, source.queryCount)
+        assertEquals(2, source.queryCount)
     }
 }

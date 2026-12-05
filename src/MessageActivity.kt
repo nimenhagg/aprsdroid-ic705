@@ -151,9 +151,9 @@ class MessageActivity : StationHelper() {
         }
         lifecycleScope.launch(Dispatchers.IO) {
             storage.addMessage(cv)
+            ServiceEventBus.invalidateConversation(target)
             withContext(Dispatchers.Main) {
                 sendMessageBroadcast(target, msg)
-                viewModel.refresh(target)
 
                 if (!AprsService.running) {
                     Toast.makeText(this@MessageActivity, R.string.msg_stored_offline, Toast.LENGTH_SHORT).show()
