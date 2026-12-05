@@ -907,6 +907,67 @@ class Ic705RxSessionTest {
     }
 
     @Test
+    fun controlRequestsUseUpdatedTokensAndRestartWithFreshWireState() {
+        val timing = watchdogTiming().copy(tokenRenewalMillis = 31_008L)
+        for (profile in Ic705RxWireProfile.entries) {
+            SessionHarness(wireProfile = profile, clock = TestClock(), config = testConfig(timing)).use { harness ->
+                val control = harness.advanceThroughTokenConfirmation()
+                val login = control.sentPackets.single { it.size == Ic705HandshakeCodec.LOGIN_REQUEST_PACKET_SIZE }
+                val localId = Ic705WireByteOrder.readInt32Le(login, 0x08)
+                val expectedLoginSequence = if (profile == Ic705RxWireProfile.WFVIEW) 0x30 else 0
+                val expectedLoginRequest = if (profile == Ic705RxWireProfile.WFVIEW) CLIENT_TOKEN_REQUEST else 0
+                val confirmSequence = if (profile == Ic705RxWireProfile.WFVIEW) 0x31 else 0
+                val confirmed = control.sentPackets.single {
+                    it.size == Ic705HandshakeCodec.TOKEN_PACKET_SIZE &&
+                        (it[0x15].toInt() and 0xff) == Ic705HandshakeCodec.TOKEN_REQUEST_CONFIRM
+                }
+                fun assertWireAuth(packet: ByteArray, sequence: Int, tokenRequest: Int, token: Int) {
+                    assertEquals(sequence, Ic705WireByteOrder.readUInt16Be(packet, 0x16))
+                    assertEquals(tokenRequest, Ic705WireByteOrder.readUInt16Be(packet, 0x1a))
+                    assertEquals(token, Ic705WireByteOrder.readInt32Be(packet, 0x1c))
+                }
+                assertWireAuth(login, expectedLoginSequence, expectedLoginRequest, 0)
+                assertWireAuth(confirmed, confirmSequence, expectedLoginRequest, RADIO_TOKEN)
+
+                val renewedRequest = 0x6789
+                val renewedToken = 0x13579bdf
+                control.emit(tokenRenewalAuthorization(RADIO_ID, localId, renewedRequest, renewedToken))
+                harness.drain()
+                harness.runTasks(harness.tasks(timing.tokenRenewalMillis).single())
+                val renewal = control.sentPackets.single {
+                    it.size == Ic705HandshakeCodec.TOKEN_PACKET_SIZE &&
+                        (it[0x15].toInt() and 0xff) == Ic705HandshakeCodec.TOKEN_REQUEST_RENEWAL
+                }
+                assertWireAuth(renewal, confirmSequence + 1, renewedRequest, renewedToken)
+
+                control.emit(connectionAnnouncement(RADIO_ID, localId, busy = false))
+                harness.awaitConnectionInfoCount(1)
+                val parameters = control.sentPackets.single { it.size == Ic705ConnectionInfoCodec.PACKET_SIZE }
+                assertWireAuth(parameters, confirmSequence + 2, RADIO_TOKEN_REQUEST, RADIO_TOKEN)
+
+                val closeTraceStart = harness.trace.size
+                harness.session.stop()
+                harness.drain()
+                val delete = control.sentPackets.single {
+                    it.size == Ic705HandshakeCodec.TOKEN_PACKET_SIZE &&
+                        (it[0x15].toInt() and 0xff) == Ic705HandshakeCodec.TOKEN_REQUEST_DELETE
+                }
+                assertWireAuth(delete, confirmSequence + 3, RADIO_TOKEN_REQUEST, RADIO_TOKEN)
+                val closeTrace = harness.trace.drop(closeTraceStart)
+                val deleteSent = closeTrace.indexOf("send:CONTROL:size-${Ic705HandshakeCodec.TOKEN_PACKET_SIZE}")
+                assertTrue(closeTrace.toString(), deleteSent >= 0 && deleteSent < closeTrace.indexOf("close:CONTROL"))
+
+                val reopened = harness.advanceThroughTokenConfirmation()
+                assertTrue(reopened !== control)
+                val newLogin = reopened.sentPackets.single {
+                    it.size == Ic705HandshakeCodec.LOGIN_REQUEST_PACKET_SIZE
+                }
+                assertWireAuth(newLogin, expectedLoginSequence, expectedLoginRequest, 0)
+            }
+        }
+    }
+
+    @Test
     fun explicitZeroPortStatusRemainsNegotiatingWithoutMalformedPacketIssue() {
         val harness = SessionHarness()
         try {

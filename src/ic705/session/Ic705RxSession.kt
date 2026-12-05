@@ -36,7 +36,6 @@ import org.aprsdroid.app.diagnostic.AppLog
 import org.aprsdroid.app.ic705.protocol.Ic705AudioPacketCodec
 import org.aprsdroid.app.ic705.protocol.Ic705CivChannelAction
 import org.aprsdroid.app.ic705.protocol.Ic705CivOpenClosePacket
-import org.aprsdroid.app.ic705.protocol.Ic705ConnectionInfoAnnouncement
 import org.aprsdroid.app.ic705.protocol.Ic705ConnectionInfoCodec
 import org.aprsdroid.app.ic705.protocol.Ic705ConnectionParameters
 import org.aprsdroid.app.ic705.protocol.Ic705ControlPacket
@@ -213,10 +212,7 @@ class Ic705RxSession internal constructor(
     @Volatile
     private var audioReceiver: Ic705RxAudioReceiver? = null
 
-    private var localToken = 0
-    private var radioToken = 0
-    private var authInnerSequence = wireProfile.initialAuthInnerSequence
-    private var connectionAnnouncement: Ic705ConnectionInfoAnnouncement? = null
+    private val controlWire = Ic705ControlWireState(wireProfile)
     private var discoveredRadioAddress: InetAddress? = null
     @Volatile
     private var firstAudioReported = false
@@ -585,11 +581,8 @@ class Ic705RxSession internal constructor(
     private fun openSockets() {
         closeSockets(sendProtocolClose = false)
         val currentGeneration = generation
-        connectionAnnouncement = null
         discoveredRadioAddress = null
-        radioToken = 0
-        localToken = if (wireProfile.randomizeTokenRequest) randomInt() and 0xffff else 0
-        authInnerSequence = wireProfile.initialAuthInnerSequence
+        controlWire.reset(if (wireProfile.randomizeTokenRequest) randomInt() and 0xffff else 0)
         synchronized(audioLifecycleLock) {
             val previousSnapshot = channelSnapshot
             channelSnapshot = previousSnapshot.resetChannels()
@@ -683,11 +676,8 @@ class Ic705RxSession internal constructor(
         channels.clear()
         channelRuntimes.clear()
         streamRecoveries.clear()
-        connectionAnnouncement = null
         discoveredRadioAddress = null
-        localToken = 0
-        radioToken = 0
-        authInnerSequence = wireProfile.initialAuthInnerSequence
+        controlWire.reset()
         firstAudioReported = false
     }
 
@@ -710,7 +700,7 @@ class Ic705RxSession internal constructor(
             }
         }
         val control = channelRuntimes[Ic705ChannelRole.CONTROL]
-        if (control?.remoteId != null && radioToken != 0) {
+        if (control?.remoteId != null && controlWire.radioToken != 0) {
             runCatching {
                 sendTracked(
                     Ic705ChannelRole.CONTROL,
@@ -718,9 +708,9 @@ class Ic705RxSession internal constructor(
                         sequence = 0,
                         senderId = control.localId,
                         receiverId = requireNotNull(control.remoteId),
-                        innerSequence = nextAuthInnerSequence(),
-                        tokenRequest = localToken,
-                        token = radioToken,
+                        innerSequence = controlWire.nextInnerSequence(),
+                        tokenRequest = controlWire.tokenRequest,
+                        token = controlWire.radioToken,
                     ),
                 )
             }
@@ -954,8 +944,8 @@ class Ic705RxSession internal constructor(
             Ic705HandshakeCodec.LOGIN_RESPONSE_PACKET_SIZE -> {
                 val response = Ic705HandshakeCodec.decodeLoginResponse(data, control.localId)
                 if (response.isAuthenticated) {
-                    radioToken = response.header.token
-                    dispatch(Ic705RxSessionEngine.Event.LoginAccepted(radioToken))
+                    controlWire.updateRadioToken(response.header.token)
+                    dispatch(Ic705RxSessionEngine.Event.LoginAccepted(response.header.token))
                 } else {
                     dispatch(Ic705RxSessionEngine.Event.LoginRejected("authentication rejected"))
                 }
@@ -970,8 +960,7 @@ class Ic705RxSession internal constructor(
                         0 -> Unit
                         -1 -> {
                             control.remoteId = tokenPacket.header.senderId
-                            localToken = tokenPacket.header.tokenRequest
-                            radioToken = tokenPacket.header.token
+                            controlWire.updateTokens(tokenPacket.header.tokenRequest, tokenPacket.header.token)
                             if (engineState.connectionRequestAuthorized) {
                                 // A later -1 invalidates the established authorization.
                                 // Reusing the old reducer facts would leave the UI in
@@ -994,10 +983,8 @@ class Ic705RxSession internal constructor(
             Ic705ConnectionInfoCodec.PACKET_SIZE -> {
                 val announcement = Ic705ConnectionInfoCodec.decodeAnnouncement(data, control.localId)
                 if (!announcement.isBusy) {
-                    connectionAnnouncement = announcement
                     control.remoteId = announcement.header.senderId
-                    localToken = announcement.header.tokenRequest
-                    radioToken = announcement.header.token
+                    controlWire.acceptAnnouncement(announcement)
                     // Preserve the fact first so the reducer suppresses a redundant blank 0x90.
                     dispatch(Ic705RxSessionEngine.Event.ConnectionInfoReceived)
                     if (!engineState.connectionRequestAuthorized) {
@@ -1045,11 +1032,7 @@ class Ic705RxSession internal constructor(
 
     private fun sendLogin() {
         val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
-        val loginInnerSequence = if (wireProfile.loginAdvancesAuthSequence) {
-            nextAuthInnerSequence()
-        } else {
-            authInnerSequence
-        }
+        val loginInnerSequence = controlWire.loginInnerSequence()
         sendTracked(
             control.role,
             Ic705HandshakeCodec.encodeLoginRequest(
@@ -1057,8 +1040,8 @@ class Ic705RxSession internal constructor(
                 senderId = control.localId,
                 receiverId = requireNotNull(control.remoteId),
                 innerSequence = loginInnerSequence,
-                tokenRequest = localToken,
-                token = radioToken,
+                tokenRequest = controlWire.tokenRequest,
+                token = controlWire.radioToken,
                 username = config.username,
                 password = config.passwordValue(),
                 clientName = config.clientName,
@@ -1068,16 +1051,16 @@ class Ic705RxSession internal constructor(
 
     private fun sendTokenConfirmation(token: Int) {
         val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
-        radioToken = token
+        controlWire.updateRadioToken(token)
         sendTracked(
             control.role,
             Ic705HandshakeCodec.encodeTokenConfirm(
                 sequence = 0,
                 senderId = control.localId,
                 receiverId = requireNotNull(control.remoteId),
-                innerSequence = nextAuthInnerSequence(),
-                tokenRequest = localToken,
-                token = radioToken,
+                innerSequence = controlWire.nextInnerSequence(),
+                tokenRequest = controlWire.tokenRequest,
+                token = controlWire.radioToken,
             ),
         )
         startFixedTask(
@@ -1098,16 +1081,16 @@ class Ic705RxSession internal constructor(
                 sequence = 0,
                 senderId = control.localId,
                 receiverId = remoteId,
-                innerSequence = nextAuthInnerSequence(),
-                tokenRequest = localToken,
-                token = radioToken,
+                innerSequence = controlWire.nextInnerSequence(),
+                tokenRequest = controlWire.tokenRequest,
+                token = controlWire.radioToken,
             ),
         )
     }
 
     private fun sendConnectionInfo() {
         val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
-        val announcement = requireNotNull(connectionAnnouncement)
+        val announcement = requireNotNull(controlWire.connectionAnnouncement)
         sendTracked(
             control.role,
             Ic705ConnectionInfoCodec.encodeParameters(
@@ -1115,9 +1098,9 @@ class Ic705RxSession internal constructor(
                     sequence = 0,
                     senderId = control.localId,
                     receiverId = requireNotNull(control.remoteId),
-                    innerSequence = nextAuthInnerSequence(),
-                    tokenRequest = localToken,
-                    token = radioToken,
+                    innerSequence = controlWire.nextInnerSequence(),
+                    tokenRequest = controlWire.tokenRequest,
+                    token = controlWire.radioToken,
                     radioIdentityBlock = announcement.radioIdentityBlock,
                     radioName = announcement.radioName,
                     username = config.username,
@@ -1717,12 +1700,6 @@ class Ic705RxSession internal constructor(
 
     private fun safeCallback(block: () -> Unit) {
         runCatching(block)
-    }
-
-    private fun nextAuthInnerSequence(): Int {
-        val result = authInnerSequence
-        authInnerSequence = (authInnerSequence + 1) and 0xffff
-        return result
     }
 
     private fun updateChannelIds(
