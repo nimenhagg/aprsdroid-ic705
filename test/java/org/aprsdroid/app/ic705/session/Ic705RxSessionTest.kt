@@ -28,6 +28,9 @@ import org.aprsdroid.app.ic705.protocol.Ic705HandshakeCodec
 import org.aprsdroid.app.ic705.protocol.Ic705PingPacket
 import org.aprsdroid.app.ic705.protocol.Ic705WireByteOrder
 import org.aprsdroid.app.ic705.transport.Ic705ChannelRole
+import org.aprsdroid.app.ic705.transport.Ic705ChannelRole.AUDIO
+import org.aprsdroid.app.ic705.transport.Ic705ChannelRole.CIV
+import org.aprsdroid.app.ic705.transport.Ic705ChannelRole.CONTROL
 import org.aprsdroid.app.ic705.transport.Ic705DatagramChannel
 import org.aprsdroid.app.ic705.transport.Ic705DatagramChannelFactory
 import org.aprsdroid.app.ic705.transport.Ic705ReceivedDatagram
@@ -51,6 +54,304 @@ class Ic705RxSessionTest {
             assertEquals(timeReads + 1, harness.clockReads())
         }
     }
+    @Test
+    fun watchdogSkipsChannelsWithoutRemoteId() {
+        SessionHarness(clock = TestClock()).use { harness ->
+            harness.session.start()
+            harness.drain()
+            assertEquals(emptyList<String>(), harness.watchdogTick(1_101L))
+            assertEquals(Ic705RxSessionEngine.Phase.CONTROL_DISCOVERY, harness.session.state.phase)
+            harness.session.stop()
+            harness.drain()
+            assertTrue(harness.tasks(watchdogTiming().watchdogPeriodMillis).isEmpty())
+        }
+    }
+
+    @Test
+    fun controlTimeoutWinsOverBothStreamTimeouts() {
+        SessionHarness(clock = TestClock()).use { harness ->
+            harness.advanceToReceiving()
+            assertEquals(emptyList<String>(), harness.watchdogTick(1_100L))
+
+            val events = harness.watchdogTick(1_101L)
+            assertEquals("phase:RECONNECT_WAIT:CONTROL timeout", events.first())
+            assertEquals(emptyList<String>(), events.recoveries())
+            assertEquals(setOf("close:CONTROL", "close:CIV", "close:AUDIO"), events.filter { it.startsWith("close:") }.toSet())
+            assertEquals("CONTROL timeout", harness.session.state.failureReason)
+        }
+    }
+
+    @Test
+    fun civStartEndsTickButWaitingAllowsAudioToStart() {
+        SessionHarness(clock = TestClock()).use { harness ->
+            harness.advanceToReceiving()
+            harness.refresh(CONTROL, 1_101L)
+            assertEquals(listOf("recovery:CIV:STARTED:1:101"), harness.watchdogTick(1_101L).recoveries())
+            assertEquals(listOf("recovery:AUDIO:STARTED:1:102"), harness.watchdogTick(1_102L).recoveries())
+        }
+    }
+
+    @Test
+    fun civSuccessAtDeadlineIsFollowedByAudioStartInSameTick() {
+        SessionHarness(clock = TestClock()).use { harness ->
+            val timing = watchdogTiming()
+            harness.advanceToReceiving()
+            harness.refresh(AUDIO, 1_010L)
+            harness.refresh(CONTROL, 1_101L)
+            val start = harness.watchdogTick(1_101L)
+            assertEquals(
+                listOf(
+                    "cancel:${timing.pingPeriodMillis}", "cancel:${timing.idleCheckPeriodMillis}",
+                    "recovery:CIV:STARTED:1:101", discoverySend(CIV), "schedule:${timing.discoveryPeriodMillis}",
+                ),
+                start,
+            )
+            assertTrue(harness.tasks(timing.discoveryTimeoutMillis).isEmpty())
+            val oldDiscovery = harness.tasks(timing.discoveryPeriodMillis).single()
+            assertEquals(emptyList<String>(), harness.watchdogTick(1_110L))
+            harness.refresh(CIV, 1_121L)
+            assertEquals(
+                listOf(
+                    "cancel:${timing.discoveryPeriodMillis}", "send:CIV:ping", "schedule:${timing.pingPeriodMillis}",
+                    "schedule:${timing.idleCheckPeriodMillis}", "recovery:CIV:SUCCEEDED:1:0",
+                    "cancel:${timing.pingPeriodMillis}", "reset:STREAM_RECOVERY", "recovery:AUDIO:STARTED:1:111",
+                    discoverySend(AUDIO), "schedule:${timing.discoveryPeriodMillis}",
+                ),
+                harness.watchdogTick(1_121L),
+            )
+            assertTrue(oldDiscovery.isCancelled)
+            assertEquals(2, harness.tasks(timing.idleCheckPeriodMillis).size)
+            val offset = harness.trace.size
+            repeat(2) { harness.runTasks(*harness.tasks(timing.pingPeriodMillis).toTypedArray()) }
+            assertEquals(
+                listOf("send:CONTROL:ping", "send:CIV:ping", "send:CONTROL:ping", "send:CIV:ping"),
+                harness.trace.drop(offset),
+            )
+        }
+    }
+
+    @Test
+    fun civRecoveryInProfileWithoutTrackedIdleRestoresPingOnly() {
+        SessionHarness(clock = TestClock(), wireProfile = Ic705RxWireProfile.RIGPLANE_DIAGNOSTIC).use { harness ->
+            val timing = watchdogTiming()
+            harness.advanceToReceiving()
+            harness.refresh(CONTROL, 1_101L)
+            harness.refresh(AUDIO, 1_101L)
+            assertEquals(listOf("recovery:CIV:STARTED:1:101"), harness.watchdogTick(1_101L).recoveries())
+            harness.refresh(CIV, 1_102L)
+            assertEquals(
+                listOf(
+                    "cancel:${timing.discoveryPeriodMillis}", "send:CIV:ping", "schedule:${timing.pingPeriodMillis}",
+                    "recovery:CIV:SUCCEEDED:1:0",
+                ),
+                harness.watchdogTick(1_102L),
+            )
+            assertTrue(harness.tasks(timing.idleCheckPeriodMillis).isEmpty())
+        }
+    }
+
+    @Test
+    fun audioRecoveryDropsPcmUntilDiscoveryRebuildsReceiver() {
+        val sink = CountingPcmSink()
+        val queueSizesAtReset = mutableListOf<Int>()
+        lateinit var harness: SessionHarness
+        harness = SessionHarness(clock = TestClock(), audioSink = sink, onAudioReset = {
+            if (it.reason == Ic705AudioResetReason.STREAM_RECOVERY) queueSizesAtReset += harness.queuedAudioCount()
+        })
+        harness.use {
+            val timing = watchdogTiming()
+            harness.advanceToReceiving()
+            assertEquals(1, sink.writeCount.get())
+            harness.refresh(CONTROL, 1_101L)
+            harness.refresh(CIV, 1_101L)
+            harness.withAudioWorkerBlocked {
+                harness.queueAudio(2)
+                assertEquals(
+                    listOf(
+                        "cancel:${timing.pingPeriodMillis}", "reset:STREAM_RECOVERY", "recovery:AUDIO:STARTED:1:101",
+                        discoverySend(AUDIO), "schedule:${timing.discoveryPeriodMillis}",
+                    ),
+                    harness.watchdogTick(1_101L),
+                )
+                assertEquals(listOf(1), queueSizesAtReset)
+                assertEquals(0, harness.queuedAudioCount())
+            }
+            val oldDiscovery = harness.tasks(timing.discoveryPeriodMillis).single()
+            harness.setTime(1_102L)
+            harness.emitAudio(3)
+            assertEquals(1, sink.writeCount.get())
+            assertEquals(emptyList<String>(), harness.watchdogTick(1_102L))
+            harness.refresh(AUDIO, 1_121L)
+            assertEquals(
+                listOf(
+                    "cancel:${timing.discoveryPeriodMillis}", "send:AUDIO:ping", "schedule:${timing.pingPeriodMillis}",
+                    "recovery:AUDIO:SUCCEEDED:1:0",
+                ),
+                harness.watchdogTick(1_121L),
+            )
+            assertTrue(oldDiscovery.isCancelled)
+            harness.discover(AUDIO)
+            harness.setTime(1_122L)
+            harness.emitAudio(4)
+            harness.refresh(CONTROL, 1_222L)
+            harness.refresh(CIV, 1_222L)
+            assertEquals(emptyList<String>(), harness.watchdogTick(1_222L))
+            assertEquals(2, sink.writeCount.get())
+            val offset = harness.trace.size
+            repeat(2) { harness.runTasks(*harness.tasks(timing.pingPeriodMillis).toTypedArray()) }
+            assertEquals(2, harness.trace.drop(offset).count { it == "send:AUDIO:ping" })
+            assertTrue(harness.tasks(timing.discoveryPeriodMillis).isEmpty())
+        }
+    }
+
+    @Test
+    fun civAndAudioExhaustTwoAttemptsAtExactDeadlinesBeforeFailingSession() {
+        for (role in listOf(CIV, AUDIO)) {
+            SessionHarness(clock = TestClock()).use { harness ->
+                val timing = watchdogTiming()
+                harness.advanceToReceiving()
+                if (role == CIV) harness.refresh(AUDIO, 1_020L)
+                harness.refresh(CONTROL, 1_101L)
+                if (role == AUDIO) harness.refresh(CIV, 1_101L)
+                assertEquals(listOf("recovery:$role:STARTED:1:101"), harness.watchdogTick(1_101L).recoveries())
+                val firstDiscovery = harness.tasks(timing.discoveryPeriodMillis).single()
+                assertEquals(emptyList<String>(), harness.watchdogTick(1_120L))
+                val retry = harness.watchdogTick(1_121L)
+                assertEquals(
+                    listOf("cancel:${timing.discoveryPeriodMillis}") +
+                        (if (role == AUDIO) listOf("reset:STREAM_RECOVERY") else emptyList()) +
+                        listOf("recovery:$role:STARTED:2:121", discoverySend(role), "schedule:${timing.discoveryPeriodMillis}"),
+                    retry,
+                )
+                assertTrue(firstDiscovery.isCancelled)
+                assertTrue(harness.tasks(timing.discoveryTimeoutMillis).isEmpty())
+                val secondDiscovery = harness.tasks(timing.discoveryPeriodMillis).single()
+                val offset = harness.trace.size
+                harness.runTasks(secondDiscovery)
+                assertEquals(listOf(discoverySend(role)), harness.trace.drop(offset))
+                val beforeDeadline = harness.watchdogTick(1_140L).recoveries()
+                assertEquals(if (role == CIV) listOf("recovery:AUDIO:STARTED:1:120") else emptyList<String>(), beforeDeadline)
+                assertEquals(
+                    listOf("recovery:$role:ESCALATED:2:141", "phase:RECONNECT_WAIT:$role timeout"),
+                    harness.watchdogTick(1_141L).take(2),
+                )
+                assertTrue(secondDiscovery.isCancelled)
+            }
+        }
+    }
+
+    @Test
+    fun pendingPttReleaseAndPostAckGraceSuppressActiveAudioRecovery() {
+        SessionHarness(clock = TestClock()).use { harness ->
+            harness.advanceToReceiving()
+            harness.refresh(CONTROL, 1_101L)
+            harness.refresh(CIV, 1_101L)
+            assertEquals(listOf("recovery:AUDIO:STARTED:1:101"), harness.watchdogTick(1_101L).recoveries())
+            val audio = harness.factory.channel(AUDIO)
+            val civ = harness.factory.channel(CIV)
+            audio.installSendBlock()
+            try {
+                assertTrue(harness.session.transmit(testTxPacket()))
+                assertTrue(audio.sendStarted!!.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                harness.emitCiv(2, 0xfb) // The ON ACK arrives while TX is still streaming.
+                harness.refresh(AUDIO, 1_102L)
+                assertEquals(emptyList<String>(), harness.watchdogTick(1_102L))
+            } finally {
+                audio.releaseSend!!.countDown()
+            }
+
+            assertTrue(civ.pttOffSent.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertTrue(harness.session.isTransmitting)
+            harness.setTime(1_120L)
+            harness.emitCiv(3, 0xfa) // Retry OFF but leave release unconfirmed.
+            assertTrue(harness.session.isTransmitting)
+            val txPacketsAfterOff = audio.sentPackets.count(::looksLikeAudioPayload)
+            assertEquals(emptyList<String>(), harness.watchdogTick(1_121L))
+            assertEquals(txPacketsAfterOff, audio.sentPackets.count(::looksLikeAudioPayload))
+
+            harness.setTime(1_130L)
+            harness.emitCiv(4, 0xfb)
+            assertFalse(harness.session.isTransmitting)
+            assertEquals(emptyList<String>(), harness.watchdogTick(1_159L))
+            assertEquals(listOf("recovery:AUDIO:SUCCEEDED:1:58"), harness.watchdogTick(1_160L).recoveries())
+        }
+    }
+
+    @Test
+    fun civTimeoutWhilePttMayBeAssertedEscalatesAndWaitsForRadioRelease() {
+        SessionHarness(clock = TestClock()).use { harness ->
+            harness.advanceToReceiving()
+            val audio = harness.factory.channel(AUDIO)
+            val civ = harness.factory.channel(CIV)
+            audio.installSendBlock()
+            try {
+                assertTrue(harness.session.transmit(testTxPacket()))
+                assertTrue(audio.sendStarted!!.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                harness.refresh(CONTROL, 1_101L)
+                assertEquals(listOf("recovery:CIV:ESCALATED:0:101"), harness.watchdogTick(1_101L).recoveries())
+                assertTrue(civ.pttOffSent.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                assertTrue(civ.isOpen)
+                assertTrue(harness.session.isTransmitting)
+                harness.emitCiv(2, 0xfb) // Could be the delayed ON ACK.
+                assertTrue(harness.session.isTransmitting)
+                assertTrue(civ.isOpen)
+                assertTrue("CI-V must query PTT state", civ.sentPackets.any {
+                    it.size == Ic705CivDatagramCodec.HEADER_SIZE + 7 && it.takeLast(3) == pttQuerySuffix
+                })
+                harness.emitCiv(3, 0x1c, 0x00, 0x00)
+                assertFalse(harness.session.isTransmitting)
+            } finally {
+                audio.releaseSend!!.countDown()
+            }
+            awaitUntil { harness.session.state.failureReason == "CIV timeout" }
+            assertTrue(harness.factory.awaitAllClosed())
+        }
+    }
+
+    @Test
+    fun closedSessionIgnoresCapturedRecoveryTasksReplayedOnControlThread() {
+        SessionHarness(clock = TestClock()).use { harness ->
+            harness.advanceToReceiving()
+            harness.refresh(CONTROL, 1_101L)
+            harness.watchdogTick(1_101L)
+            val discovery = harness.tasks(watchdogTiming().discoveryPeriodMillis).single()
+            val watchdog = harness.watchdogTask()
+            assertEquals(emptyList<String>(), harness.closeAndReplay(discovery, watchdog))
+            assertTrue(discovery.isCancelled)
+            assertTrue(watchdog.isCancelled)
+            assertTrue(harness.factory.allChannels().none { it.isOpen })
+            assertTrue(harness.tasks(watchdogTiming().initialReconnectMillis).isEmpty())
+        }
+    }
+
+    @Test
+    fun newSocketGenerationIgnoresCapturedTasksAndOldDatagrams() {
+        val timing = watchdogTiming()
+        SessionHarness(clock = TestClock(), config = testConfig(timing, autoReconnect = true)).use { harness ->
+            val oldControl = harness.advanceToReceiving()
+            val oldCiv = harness.factory.channel(CIV)
+            harness.refresh(CONTROL, 1_101L)
+            harness.watchdogTick(1_101L)
+            val oldDiscovery = harness.tasks(timing.discoveryPeriodMillis).single()
+            val oldWatchdog = harness.watchdogTask()
+            // CONTROL eventually forces a session reconnect while CI-V recovery is still active.
+            harness.watchdogTick(1_202L)
+            harness.runTasks(harness.tasks(timing.initialReconnectMillis).single())
+            assertFalse(oldControl.isOpen)
+            assertTrue(harness.factory.channel(CONTROL).isOpen)
+            harness.advanceToReceiving()
+            assertEquals(emptyList<String>(), harness.watchdogTick(1_202L))
+            harness.setTime(1_303L)
+            val offset = harness.trace.size
+            harness.runTasks(oldDiscovery, oldWatchdog)
+            oldCiv.emitUnchecked(streamControlPacket(CIV, CIV_LOCAL_ID, Ic705ControlPacketCodec.TYPE_DISCONNECT))
+            harness.drain()
+            assertEquals(emptyList<String>(), harness.trace.drop(offset))
+            assertEquals(Ic705RxSessionEngine.Phase.RECEIVING, harness.session.state.phase)
+            assertEquals("phase:RECONNECT_WAIT:CONTROL timeout", harness.watchdogTick(1_303L).first())
+        }
+    }
+
     @Test
     fun transmitSendsPttOnAndStreamsAudioConcurrently() {
         val harness = SessionHarness()
@@ -715,16 +1016,9 @@ class Ic705RxSessionTest {
 
     private class SessionHarness(
         audioSink: PcmSink = NoOpPcmSink,
-        wireProfile: Ic705RxWireProfile = Ic705RxWireProfile.WFVIEW,
+        private val wireProfile: Ic705RxWireProfile = Ic705RxWireProfile.WFVIEW,
         private val clock: TestClock? = null,
-        config: Ic705RxSessionConfig = Ic705RxSessionConfig(
-            radioAddress = RADIO_ADDRESS.address,
-            controlPort = RADIO_ADDRESS.port,
-            username = "N0CALL",
-            password = "test-password",
-            autoReconnect = false,
-            timing = if (clock == null) quietTiming() else watchdogTiming(),
-        ),
+        config: Ic705RxSessionConfig = testConfig(if (clock == null) quietTiming() else watchdogTiming()),
         onAudioReset: (Ic705AudioReset) -> Unit = {},
     ) : AutoCloseable {
         val trace = CopyOnWriteArrayList<String>()
@@ -771,9 +1065,9 @@ class Ic705RxSessionTest {
         )
 
         fun advanceThroughTokenConfirmation(): FakeChannel {
-            session.start()
+            if (session.state.phase != Ic705RxSessionEngine.Phase.CONTROL_DISCOVERY) session.start()
             drain()
-            val control = factory.channel(Ic705ChannelRole.CONTROL)
+            val control = factory.channel(CONTROL)
             assertTrue(
                 control.sentPackets.any {
                     it.size == Ic705ControlPacketCodec.PACKET_SIZE &&
@@ -787,7 +1081,7 @@ class Ic705RxSessionTest {
                         type = Ic705ControlPacketCodec.TYPE_I_AM_HERE,
                         sequence = 0,
                         senderId = RADIO_ID,
-                        receiverId = CONTROL_LOCAL_ID,
+                        receiverId = localId(CONTROL),
                     ),
                 ),
             )
@@ -798,7 +1092,7 @@ class Ic705RxSessionTest {
                         type = Ic705ControlPacketCodec.TYPE_READY,
                         sequence = 1,
                         senderId = RADIO_ID,
-                        receiverId = CONTROL_LOCAL_ID,
+                        receiverId = localId(CONTROL),
                     ),
                 ),
             )
@@ -811,8 +1105,8 @@ class Ic705RxSessionTest {
             control.emit(
                 loginAccepted(
                     senderId = RADIO_ID,
-                    receiverId = CONTROL_LOCAL_ID,
-                    tokenRequest = CLIENT_TOKEN_REQUEST,
+                    receiverId = localId(CONTROL),
+                    tokenRequest = if (wireProfile.randomizeTokenRequest) CLIENT_TOKEN_REQUEST else 0,
                     token = RADIO_TOKEN,
                 ),
             )
@@ -832,7 +1126,7 @@ class Ic705RxSessionTest {
             control.emit(
                 tokenRenewalAuthorization(
                     senderId = RADIO_ID,
-                    receiverId = CONTROL_LOCAL_ID,
+                    receiverId = localId(CONTROL),
                     tokenRequest = RADIO_TOKEN_REQUEST,
                     token = RADIO_TOKEN,
                 ),
@@ -841,7 +1135,7 @@ class Ic705RxSessionTest {
             control.emit(
                 connectionAnnouncement(
                     senderId = RADIO_ID,
-                    receiverId = CONTROL_LOCAL_ID,
+                    receiverId = localId(CONTROL),
                     busy = false,
                 ),
             )
@@ -849,7 +1143,7 @@ class Ic705RxSessionTest {
             control.emit(
                 connectedStatus(
                     senderId = RADIO_ID,
-                    receiverId = CONTROL_LOCAL_ID,
+                    receiverId = localId(CONTROL),
                     civPort = RADIO_CIV_PORT,
                     audioPort = RADIO_AUDIO_PORT,
                 ),
@@ -858,12 +1152,12 @@ class Ic705RxSessionTest {
 
             readyStream(
                 channel = factory.channel(Ic705ChannelRole.CIV),
-                localId = CIV_LOCAL_ID,
+                localId = localId(CIV),
                 radioId = CIV_RADIO_ID,
             )
             readyStream(
                 channel = factory.channel(Ic705ChannelRole.AUDIO),
-                localId = AUDIO_LOCAL_ID,
+                localId = localId(AUDIO),
                 radioId = AUDIO_RADIO_ID,
             )
             assertEquals(Ic705RxSessionEngine.Phase.STREAMS_READY, session.state.phase)
@@ -872,7 +1166,7 @@ class Ic705RxSessionTest {
 
         fun advanceToReceiving(): FakeChannel {
             val audio = advanceToStreamsReady()
-            audio.emit(audioDatagram(audioSequence = 1, pcmSample = 0x1234))
+            audio.emit(audioDatagram(audioSequence = 1, pcmSample = 0x1234, receiverId = localId(AUDIO)))
             flushAudio()
             drain()
             assertEquals(Ic705RxSessionEngine.Phase.RECEIVING, session.state.phase)
@@ -906,6 +1200,89 @@ class Ic705RxSessionTest {
 
         fun drain() {
             controlExecutor.submit {}.get(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        }
+
+        private fun localId(role: Ic705ChannelRole): Int = if (wireProfile.randomizeClientId) {
+            when (role) {
+                CONTROL -> CONTROL_LOCAL_ID
+                CIV -> CIV_LOCAL_ID
+                AUDIO -> AUDIO_LOCAL_ID
+            }
+        } else {
+            ic705ClientIdForEndpoint(null, factory.channel(role).localPort)
+        }
+
+        fun refresh(role: Ic705ChannelRole, now: Long) {
+            setTime(now)
+            factory.channel(role).emit(Ic705HandshakeCodec.encodePing(
+                Ic705PingPacket(0, radioId(role), localId(role), isReply = true, timestampBits = 0),
+            ))
+            drain()
+        }
+
+        fun discover(role: Ic705ChannelRole) {
+            factory.channel(role).emit(streamControlPacket(role, localId(role), Ic705ControlPacketCodec.TYPE_I_AM_HERE))
+            drain()
+        }
+
+        fun emitCiv(sequence: Int, vararg command: Int) {
+            val frame = (listOf(0xfe, 0xfe, 0xe0, 0xa4) + command.toList() + 0xfd)
+                .map(Int::toByte).toByteArray()
+            factory.channel(CIV).emit(Ic705CivDatagramCodec.encode(Ic705CivDatagram(
+                type = 0, sequence = sequence, senderId = CIV_RADIO_ID, receiverId = localId(CIV),
+                civSequence = sequence, civFrame = frame,
+            )))
+            drain()
+        }
+
+        fun queueAudio(sequence: Int) {
+            factory.channel(AUDIO).emit(audioDatagram(sequence, 0x1234, receiverId = localId(AUDIO)))
+        }
+
+        fun emitAudio(sequence: Int) {
+            queueAudio(sequence)
+            flushAudio()
+            drain()
+        }
+
+        fun queuedAudioCount(): Int = audioExecutor.queue.size
+
+        fun withAudioWorkerBlocked(block: () -> Unit) {
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val worker = audioExecutor.submit {
+                started.countDown()
+                check(release.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            }
+            try {
+                assertTrue(started.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                block()
+            } finally {
+                release.countDown()
+                worker.get(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }
+            flushAudio()
+        }
+
+        fun closeAndReplay(vararg tasks: ManualTask): List<String> {
+            val closed = CountDownLatch(1)
+            val replayed = CountDownLatch(1)
+            var events = emptyList<String>()
+            controlExecutor.submit {
+                session.close { closed.countDown() }
+                controlExecutor.execute {
+                    try {
+                        val offset = trace.size
+                        tasks.forEach { it.command.run() }
+                        events = trace.drop(offset)
+                    } finally {
+                        replayed.countDown()
+                    }
+                }
+            }.get(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertTrue(replayed.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertTrue(closed.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            return events
         }
 
         fun clockReads(): Int = checkNotNull(clock).reads.get()
@@ -993,6 +1370,8 @@ class Ic705RxSessionTest {
             timing.discoveryTimeoutMillis,
             timing.connectionInfoSettleMillis,
             timing.initialReconnectMillis,
+            Ic705PttStateMachine.DEFAULT_ACK_TIMEOUT_MS,
+            Ic705PttStateMachine.DEFAULT_WATCHDOG_MS,
         )
 
         fun activeTasks(delay: Long): List<ManualTask> =
@@ -1084,6 +1463,7 @@ class Ic705RxSessionTest {
 
         override val boundLocalAddress: InetAddress = InetAddress.getByName("192.168.1.23")
         val sentPackets = CopyOnWriteArrayList<ByteArray>()
+        val pttOffSent = CountDownLatch(1)
 
         @Volatile
         override var isOpen: Boolean = false
@@ -1116,10 +1496,17 @@ class Ic705RxSessionTest {
                 else -> if (looksLikeAudioPayload(data)) "audio" else "size-${data.size}"
             }
             record("send:$role:$type")
+            if (role == CIV && data.size == Ic705CivDatagramCodec.HEADER_SIZE + 8 && data.takeLast(4) == pttOffSuffix) {
+                pttOffSent.countDown()
+            }
         }
 
         fun emit(data: ByteArray) {
             check(isOpen)
+            emitUnchecked(data)
+        }
+
+        fun emitUnchecked(data: ByteArray) {
             onDatagram(
                 Ic705ReceivedDatagram(
                     data = data.copyOf(),
@@ -1197,6 +1584,38 @@ class Ic705RxSessionTest {
         const val BARRIER_TIMEOUT_SECONDS = 2L
 
         val RADIO_ADDRESS = InetSocketAddress(InetAddress.getByName("192.0.2.1"), 50_001)
+
+        val pttOffSuffix = listOf<Byte>(0x1c, 0x00, 0x00, 0xfd.toByte())
+        val pttQuerySuffix = listOf<Byte>(0x1c, 0x00, 0xfd.toByte())
+
+        fun testTxPacket() = Parser.parseAX25(
+            Packet("APRS", "N0CALL", emptyArray(), Packet.AX25_CONTROL_APRS,
+                Packet.AX25_PROTOCOL_NO_LAYER_3, "!4903.50N/07201.75W-Test".toByteArray(),
+            ).bytesWithoutCRC(),
+        )
+
+        fun testConfig(timing: Ic705RxSessionTiming, autoReconnect: Boolean = false) = Ic705RxSessionConfig(
+            radioAddress = RADIO_ADDRESS.address,
+            controlPort = RADIO_ADDRESS.port,
+            username = "N0CALL",
+            password = "test-password",
+            autoReconnect = autoReconnect,
+            timing = timing,
+        )
+
+        fun discoverySend(role: Ic705ChannelRole): String =
+            "send:$role:${Ic705ControlPacketCodec.TYPE_ARE_YOU_THERE}"
+
+        fun List<String>.recoveries(): List<String> = filter { it.startsWith("recovery:") }
+
+        fun radioId(role: Ic705ChannelRole): Int = when (role) {
+            CONTROL -> RADIO_ID
+            CIV -> CIV_RADIO_ID
+            AUDIO -> AUDIO_RADIO_ID
+        }
+
+        fun streamControlPacket(role: Ic705ChannelRole, localId: Int, type: Int): ByteArray =
+            Ic705ControlPacketCodec.encode(Ic705ControlPacket(type, 0, radioId(role), localId))
 
         fun quietTiming() = Ic705RxSessionTiming(
             discoveryPeriodMillis = 30_000L,
@@ -1298,11 +1717,11 @@ class Ic705RxSessionTest {
             Ic705WireByteOrder.writeUInt16Be(this, 0x46, audioPort)
         }
 
-        fun audioDatagram(audioSequence: Int, pcmSample: Int): ByteArray =
+        fun audioDatagram(audioSequence: Int, pcmSample: Int, receiverId: Int = AUDIO_LOCAL_ID): ByteArray =
             Ic705AudioPacketCodec.encode(
                 sequence = audioSequence,
                 senderId = AUDIO_RADIO_ID,
-                receiverId = AUDIO_LOCAL_ID,
+                receiverId = receiverId,
                 audioSequence = audioSequence,
                 pcmPayload = byteArrayOf(
                     (pcmSample and 0xff).toByte(),
