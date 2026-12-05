@@ -402,6 +402,8 @@
 <string name="ic705_backend_missing_address">The IC-705 Wi-Fi settings have no radio address. Set the radio IP address first.</string>
 <string name="ic705_backend_missing_username">The IC-705 Wi-Fi settings have no username. Set the Network User name configured on the radio.</string>
 <string name="ic705_backend_failed">The IC-705 Wi-Fi session failed. Check the network and restart the service.</string>
+    <string name="ic705_backend_close_timeout">IC-705 Wi-Fi session shutdown timed out. Verify that the radio is in receive mode before restarting the service.</string>
+    <string name="ic705_backend_close_incomplete">IC-705 Wi-Fi session cleanup could not be verified. Check the radio and restart the service.</string>
 <string name="ic705_backend_tx_ok">IC-705 OK</string>
 <string name="ic705_backend_tx_busy">IC-705 busy</string>
 <string name="ic705_backend_tx_text_unsupported">IC-705 RF cannot transmit this text losslessly. Use APRS-IS or remove unsupported characters.</string>
@@ -498,6 +500,7 @@
     <string name="message_status_rejected">✕ Recipient rejected (REJ)</string>
     <string name="message_status_aborted">⊘ No response (aborted)</string>
     <string name="ic705_rx_invalid_ipv4">Invalid IPv4 address: %1$s</string>
+    <string name="ic705_decoder_unavailable">The Graywolf decoder could not load. Install an APK with the native decoder for this device.</string>
     <string name="ic705_rx_config_error">Configuration error: %1$s</string>
     <string name="ic705_rx_connection_failed">Connection failed</string>
     <string name="station_search_placeholder">Search callsign or comment…</string>

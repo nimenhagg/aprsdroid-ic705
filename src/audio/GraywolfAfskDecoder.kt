@@ -94,6 +94,9 @@ internal class GraywolfAfskDecoder(
     }
 }
 
+internal class GraywolfUnavailableException(cause: Throwable) :
+    IllegalStateException("Graywolf native decoder is unavailable", cause)
+
 private object GraywolfNative {
     private const val LIBRARY_NAME = "aprs_graywolf"
 
@@ -126,7 +129,7 @@ private object GraywolfNative {
 
     private fun ensureLoaded() {
         loadFailure?.let { failure ->
-            throw IllegalStateException("Graywolf native decoder is unavailable", failure)
+            throw GraywolfUnavailableException(failure)
         }
     }
 

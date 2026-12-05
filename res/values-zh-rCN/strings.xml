@@ -396,6 +396,8 @@
     <string name="ic705_backend_missing_address">IC-705 Wi-Fi 设置里没有填写电台地址，请先填写电台 IP 地址。</string>
     <string name="ic705_backend_missing_username">IC-705 Wi-Fi 设置里没有填写用户名，请填写电台里配置的 Network User 用户名。</string>
     <string name="ic705_backend_failed">IC-705 Wi-Fi 会话失败，请检查网络并重新启动服务。</string>
+    <string name="ic705_backend_close_timeout">IC-705 Wi-Fi 会话关闭超时。请确认电台处于接收状态后再重启服务。</string>
+    <string name="ic705_backend_close_incomplete">无法确认 IC-705 Wi-Fi 会话已完整清理。请检查电台并重启服务。</string>
     <string name="ic705_backend_tx_ok">IC-705 OK</string>
     <string name="ic705_backend_tx_busy">IC-705 忙</string>
     <string name="ic705_backend_tx_text_unsupported">IC-705 射频无法无损发送这些字符，请改用 APRS-IS 或删除不支持的字符。</string>
@@ -490,6 +492,7 @@
     <string name="message_status_rejected">✕ 对方拒收 (REJ)</string>
     <string name="message_status_aborted">⊘ 对方无应答 (已中止)</string>
     <string name="ic705_rx_invalid_ipv4">无效的 IPv4 地址: %1$s</string>
+    <string name="ic705_decoder_unavailable">无法加载 Graywolf 解码库。请安装包含本机架构解码库的 APK。</string>
     <string name="ic705_rx_config_error">配置错误: %1$s</string>
     <string name="ic705_rx_connection_failed">连接失败</string>
     <string name="station_search_placeholder">搜索呼号或备注…</string>

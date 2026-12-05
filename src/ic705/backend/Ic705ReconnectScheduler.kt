@@ -5,6 +5,7 @@ package org.aprsdroid.app.ic705.backend
 
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
@@ -43,6 +44,18 @@ class Ic705ExecutorReconnectScheduler : Ic705ReconnectScheduler {
 
     override fun close() {
         if (closed.compareAndSet(false, true)) executor.shutdownNow()
+    }
+}
+
+/** Independent of the session workers and the reconnect scheduler, which stop() shuts down. */
+internal object Ic705CloseDeadline {
+    private val executor = ScheduledThreadPoolExecutor(1) { runnable ->
+        Thread(runnable, "ic705-close-deadline").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
+
+    fun schedule(delayMillis: Long, action: () -> Unit): Ic705RetryHandle {
+        val future = executor.schedule(action, delayMillis, TimeUnit.MILLISECONDS)
+        return Ic705RetryHandle { future.cancel(false) }
     }
 }
 

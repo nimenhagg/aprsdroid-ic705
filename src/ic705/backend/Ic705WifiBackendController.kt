@@ -16,6 +16,7 @@ import org.aprsdroid.app.R
 import org.aprsdroid.app.audio.Ax25CallsignException
 import org.aprsdroid.app.audio.Ax25PayloadEncodingException
 import org.aprsdroid.app.audio.FeedableAfskDecoder
+import org.aprsdroid.app.audio.GraywolfUnavailableException
 import org.aprsdroid.app.audio.PcmFormat
 import org.aprsdroid.app.audio.PcmSink
 import org.aprsdroid.app.diagnostic.AppLog
@@ -105,6 +106,8 @@ class Ic705WifiBackendController(
     private val reconnectScheduler: Ic705ReconnectScheduler = Ic705ExecutorReconnectScheduler(),
     private val reconnectBackoff: Ic705ReconnectBackoff = Ic705ReconnectBackoff(),
     private val fixedPortReuseCooldownMillis: Long = 0L,
+    private val sessionGate: Ic705SessionGate = Ic705SessionGate(),
+    private val scheduleCloseDeadline: (Long, () -> Unit) -> Ic705RetryHandle = Ic705CloseDeadline::schedule,
 ) {
     private val stopped = AtomicBoolean(false)
     private val startRequested = AtomicBoolean(false)
@@ -128,7 +131,7 @@ class Ic705WifiBackendController(
     @Volatile
     private var decoder: PcmSink? = null
 
-    private var activeSawReconnectWait = false
+    private var activeLease: Ic705SessionGate.Lease? = null
     private var linkReportedUp = false
     private var retryAttempt = 0
     private var pendingRetry: Ic705RetryHandle? = null
@@ -281,12 +284,27 @@ class Ic705WifiBackendController(
             return
         }
 
+        val (gateStatus, lease) = sessionGate.acquire()
+        when (gateStatus) {
+            Ic705SessionGate.Status.BUSY -> {
+                scheduleReconnect()
+                return
+            }
+            Ic705SessionGate.Status.UNAVAILABLE -> {
+                fail(R.string.ic705_backend_close_incomplete)
+                return
+            }
+            Ic705SessionGate.Status.AVAILABLE -> Unit
+        }
+        checkNotNull(lease)
         val generation = nextGeneration.incrementAndGet()
         AppLog.i("IC705", "generation_create", mapOf("generation" to generation, "initial" to initialAttempt))
         Ic705DiagnosticState.set("generation", generation)
         Ic705DiagnosticState.set("controller", "CONNECTING")
         Ic705DiagnosticState.set("possible_stale_generation", false)
         var newDecoder: PcmSink? = null
+        var newSession: Ic705RadioSession? = null
+        var installed = false
         try {
             val decoderForCallbacks = decoderFactory.create(
                 PcmFormat(sampleRateHz = Ic705AudioPacketCodec.SAMPLE_RATE_HZ),
@@ -294,7 +312,7 @@ class Ic705WifiBackendController(
                 if (isActive(generation)) packetConsumer.accept(data)
             }
             newDecoder = decoderForCallbacks
-            val newSession = sessionFactory.create(
+            newSession = sessionFactory.create(
                 config = sessionConfig,
                 audioSink = decoderForCallbacks,
                 callbacks = Ic705RxSessionCallbacks(
@@ -366,27 +384,38 @@ class Ic705WifiBackendController(
             )
 
             synchronized(lock) {
-                if (stopped.get()) {
-                    newSession.close { runCatching { newDecoder.close() } }
-                    return
+                if (!stopped.get()) {
+                    check(session == null && decoder == null && activeLease == null) {
+                        "new IC-705 generation created before previous generation closed"
+                    }
+                    activeGeneration = generation
+                    session = newSession
+                    decoder = newDecoder
+                    activeLease = lease
+                    installed = true
+                    newSession.start()
                 }
-                check(session == null && decoder == null) {
-                    "new IC-705 generation created before previous generation closed"
-                }
-                activeGeneration = generation
-                activeSawReconnectWait = false
-                session = newSession
-                decoder = newDecoder
             }
-            newSession.start()
+            if (!installed) closeGeneration(ClosingGeneration(newSession, newDecoder, lease))
         } catch (error: Exception) {
             AppLog.e("IC705", "generation_create_failed", mapOf("generation" to generation), error)
-            runCatching { newDecoder?.close() }
-            if (stopped.get()) return
-            if (initialAttempt) {
-                fail(R.string.ic705_backend_invalid_settings)
+            val closing = if (installed) {
+                synchronized(lock) {
+                    if (activeGeneration == generation) detachActiveLocked() else null
+                }
             } else {
-                scheduleReconnect()
+                ClosingGeneration(newSession, newDecoder, lease)
+            }
+            closing?.let {
+                closeGeneration(it) {
+                    if (!stopped.get()) {
+                        when {
+                            error is GraywolfUnavailableException -> fail(R.string.ic705_decoder_unavailable)
+                            initialAttempt -> fail(R.string.ic705_backend_invalid_settings)
+                            else -> scheduleReconnect()
+                        }
+                    }
+                }
             }
         }
     }
@@ -472,19 +501,10 @@ class Ic705WifiBackendController(
                 }
             }
 
-            Ic705RxSessionEngine.Phase.RECONNECT_WAIT -> {
-                Ic705DiagnosticState.set("controller", "RECOVERING")
-                synchronized(lock) {
-                    if (activeGeneration == generation) activeSawReconnectWait = true
-                }
-            }
-
-            Ic705RxSessionEngine.Phase.FAILED -> {
-                val recoverable = synchronized(lock) {
-                    activeGeneration == generation && activeSawReconnectWait
-                }
-                if (recoverable) recoverGeneration(generation) else failGeneration(generation)
-            }
+            // This backend owns retries. Arm the deadline before the session runs
+            // the recovery transition's potentially blocking CloseSockets action.
+            Ic705RxSessionEngine.Phase.RECONNECT_WAIT -> recoverGeneration(generation)
+            Ic705RxSessionEngine.Phase.FAILED -> failGeneration(generation)
 
             else -> Unit
         }
@@ -554,9 +574,9 @@ class Ic705WifiBackendController(
 
     /** Must be called under [lock]. Invalidates callbacks before close begins. */
     private fun detachActiveLocked(): ClosingGeneration {
-        val closing = ClosingGeneration(session, decoder)
+        val closing = ClosingGeneration(session, decoder, activeLease)
+        activeLease = null
         activeGeneration = NO_GENERATION
-        activeSawReconnectWait = false
         linkReportedUp = false
         session = null
         decoder = null
@@ -564,17 +584,42 @@ class Ic705WifiBackendController(
     }
 
     private fun closeGeneration(closing: ClosingGeneration, onClosed: () -> Unit = {}) {
-        val closingDecoder = closing.decoder
         val closingSession = closing.session
-        if (closingSession == null) {
-            runCatching { closingDecoder?.close() }
+        if (closingSession == null && closing.decoder == null) {
+            closing.lease?.release()
             onClosed()
-        } else {
-            closingSession.close {
-                runCatching { closingDecoder?.close() }
-                onClosed()
+            return
+        }
+
+        val outcomeReported = AtomicBoolean(false)
+        val cleanupStarted = AtomicBoolean(false)
+        val deadline = scheduleCloseDeadline(CLOSE_DEADLINE_MILLIS) {
+            if (outcomeReported.compareAndSet(false, true)) {
+                closing.lease?.markUnavailable()
+                AppLog.e("IC705", "generation_close_timeout", mapOf("decoder_close_started" to cleanupStarted.get()))
+                Ic705DiagnosticState.set("controller", "CLOSE_TIMEOUT")
+                if (!stopped.get()) service.postAbort(service.getString(R.string.ic705_backend_close_timeout))
             }
         }
+        val finish: () -> Unit = finish@{
+            if (!cleanupStarted.compareAndSet(false, true)) return@finish
+            val decoderClosed = runCatching { closing.decoder?.close() }
+                .onFailure { AppLog.e("IC705", "decoder_close_failed", error = it) }
+                .isSuccess
+            val pttUnconfirmed = closingSession?.isTransmitting == true
+            if (pttUnconfirmed || !decoderClosed) closing.lease?.markUnavailable()
+            else closing.lease?.release()
+            if (!outcomeReported.compareAndSet(false, true)) return@finish
+            deadline.cancel()
+            if (pttUnconfirmed || !decoderClosed) {
+                AppLog.e("IC705", "generation_close_incomplete", mapOf("ptt_unconfirmed" to pttUnconfirmed))
+                Ic705DiagnosticState.set("controller", "CLOSE_INCOMPLETE")
+                if (!stopped.get()) service.postAbort(service.getString(R.string.ic705_backend_close_incomplete))
+                return@finish
+            }
+            onClosed()
+        }
+        if (closingSession == null) finish() else closingSession.close(finish)
     }
 
     private fun fail(message: Int): Boolean {
@@ -593,9 +638,12 @@ class Ic705WifiBackendController(
     private data class ClosingGeneration(
         val session: Ic705RadioSession?,
         val decoder: PcmSink?,
+        val lease: Ic705SessionGate.Lease?,
     )
 
     companion object {
+        private val processSessionGate = Ic705SessionGate()
+        private const val CLOSE_DEADLINE_MILLIS = 5_000L
         private const val TAG = "APRSdroid.IC705"
         private const val NO_GENERATION = -1L
         private const val FIXED_PORT_REUSE_COOLDOWN_MS = 2_000L
@@ -614,6 +662,7 @@ class Ic705WifiBackendController(
                 Ic705RxSession(config, audioSink, callbacks, socketFactory)
             },
             fixedPortReuseCooldownMillis = FIXED_PORT_REUSE_COOLDOWN_MS,
+            sessionGate = processSessionGate,
         )
     }
 }

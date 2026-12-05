@@ -67,11 +67,69 @@ class Ic705RxSessionTest {
             }
             assertTrue(civSent.isNotEmpty())
 
-            // Wait a moment for audio streaming
-            CountDownLatch(1).await(150, TimeUnit.MILLISECONDS)
+            awaitUntil { audioChannel.sentPackets.any(::looksLikeAudioPayload) }
+        } finally {
+            harness.close()
+        }
+    }
 
-            val audioSent = audioChannel.sentPackets.filter { looksLikeAudioPayload(it) }
-            assertTrue(audioSent.isNotEmpty())
+    @Test
+    fun closeDuringTransmitKeepsCivAliveUntilRadioConfirmsRelease() {
+        val harness = SessionHarness()
+        val closed = CountDownLatch(1)
+        try {
+            harness.advanceToReceiving()
+            val civ = harness.factory.channel(Ic705ChannelRole.CIV)
+            val packet = Parser.parseAX25(
+                Packet("APRS", "N0CALL", emptyArray(), Packet.AX25_CONTROL_APRS,
+                    Packet.AX25_PROTOCOL_NO_LAYER_3, "!4903.50N/07201.75W-Close test".toByteArray(),
+                ).bytesWithoutCRC(),
+            )
+            fun emitCiv(sequence: Int, vararg command: Int) {
+                val frame = (listOf(0xfe, 0xfe, 0xe0, 0xa4) + command.toList() + 0xfd)
+                    .map(Int::toByte).toByteArray()
+                civ.emit(Ic705CivDatagramCodec.encode(Ic705CivDatagram(
+                    type = 0, sequence = sequence, senderId = CIV_RADIO_ID, receiverId = CIV_LOCAL_ID,
+                    civSequence = sequence, civFrame = frame,
+                )))
+                harness.drain()
+            }
+            assertTrue(harness.session.transmit(packet))
+            harness.session.close { closed.countDown() }
+            harness.drain()
+            assertTrue(civ.isOpen)
+            assertEquals(1L, closed.count)
+
+            // This ACK can belong to the earlier ON command. It must not close CI-V.
+            emitCiv(2, 0xfb)
+            assertTrue(civ.isOpen)
+            assertTrue(harness.session.isTransmitting)
+            emitCiv(3, 0x1c, 0x00, 0x00)
+
+            assertTrue(closed.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertFalse(civ.isOpen)
+            assertFalse(harness.session.isTransmitting)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun closeWithoutPttReplyKeepsReleaseUnconfirmed() {
+        val harness = SessionHarness()
+        val closed = CountDownLatch(1)
+        try {
+            harness.advanceToReceiving()
+            val packet = Parser.parseAX25(
+                Packet("APRS", "N0CALL", emptyArray(), Packet.AX25_CONTROL_APRS,
+                    Packet.AX25_PROTOCOL_NO_LAYER_3, "!4903.50N/07201.75W-Close test".toByteArray(),
+                ).bytesWithoutCRC(),
+            )
+            assertTrue(harness.session.transmit(packet))
+            harness.session.close { closed.countDown() }
+            assertTrue(closed.await(5, TimeUnit.SECONDS))
+            assertTrue(harness.factory.allChannels().none { it.isOpen })
+            assertTrue(harness.session.isTransmitting)
         } finally {
             harness.close()
         }
@@ -843,7 +901,9 @@ class Ic705RxSessionTest {
         }
 
         override fun close() {
-            session.close()
+            val closed = CountDownLatch(1)
+            session.close { closed.countDown() }
+            closed.await(5, TimeUnit.SECONDS)
             controlExecutor.shutdown()
             if (!controlExecutor.awaitTermination(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 controlExecutor.shutdownNow()

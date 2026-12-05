@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import net.ab0oo.aprs.parser.APRSPacket
 import net.ab0oo.aprs.parser.Parser
 import org.aprsdroid.app.R
+import org.aprsdroid.app.audio.GraywolfUnavailableException
 import org.aprsdroid.app.audio.PcmFormat
 import org.aprsdroid.app.audio.PcmSink
 import org.aprsdroid.app.ic705.session.Ic705RadioSession
@@ -184,6 +185,8 @@ class Ic705WifiBackendControllerTest {
         sessionFactory: Ic705RadioSessionFactory = FakeSessionFactory(),
         decoderFactory: Ic705DecoderFactory = FakeDecoderFactory(),
         reconnectScheduler: Ic705ReconnectScheduler = FakeReconnectScheduler(),
+        closeDeadlineScheduler: FakeReconnectScheduler = FakeReconnectScheduler(),
+        sessionGate: Ic705SessionGate = Ic705SessionGate(),
         reconnectBackoff: Ic705ReconnectBackoff = Ic705ReconnectBackoff(
             initialMillis = 1_000L,
             maxMillis = 30_000L,
@@ -198,6 +201,8 @@ class Ic705WifiBackendControllerTest {
         decoderFactory = decoderFactory,
         reconnectScheduler = reconnectScheduler,
         reconnectBackoff = reconnectBackoff,
+        sessionGate = sessionGate,
+        scheduleCloseDeadline = closeDeadlineScheduler::schedule,
     )
 
     // ------------------------------------------------------------ fixtures
@@ -215,6 +220,23 @@ class Ic705WifiBackendControllerTest {
         Parser.parseAX25(packet.bytesWithoutCRC()).toString().trim()
 
     // ------------------------------------------------------------- contract
+
+    @Test
+    fun missingNativeDecoderReportsPackagingErrorBeforeCreatingRadioSession() {
+        val service = FakeService()
+        val sessions = FakeSessionFactory()
+        val controller = controller(
+            service = service,
+            sessionFactory = sessions,
+            decoderFactory = Ic705DecoderFactory { _, _ ->
+                throw GraywolfUnavailableException(UnsatisfiedLinkError())
+            },
+        )
+        assertFalse(controller.start())
+        assertTrue(sessions.sessions.isEmpty())
+        assertEquals(listOf(service.getString(R.string.ic705_decoder_unavailable)), service.aborts)
+        controller.stop()
+    }
 
     @Test
     fun startCreatesExactlyOneSessionAndDecoderCombo() {
@@ -610,6 +632,62 @@ class Ic705WifiBackendControllerTest {
     }
 
     @Test
+    fun stalledRecoveryReportsFailureWithoutReconnectingOrClosingInUseDecoder() {
+        val service = FakeService()
+        val sessionFactory = FakeSessionFactory()
+        val decoderFactory = FakeDecoderFactory()
+        val reconnectScheduler = FakeReconnectScheduler()
+        val deadlineScheduler = FakeReconnectScheduler()
+        val ctl = controller(
+            service = service,
+            sessionFactory = sessionFactory,
+            decoderFactory = decoderFactory,
+            reconnectScheduler = reconnectScheduler,
+            closeDeadlineScheduler = deadlineScheduler,
+        )
+        ctl.start()
+        val first = sessionFactory.sessions.single()
+        val decoder = decoderFactory.decoders.single()
+        lateinit var finishClose: () -> Unit
+        first.closeHandler = { finishClose = it }
+
+        first.emitState(Ic705RxSessionEngine.Phase.RECONNECT_WAIT)
+        deadlineScheduler.runNext()
+
+        assertEquals(listOf("R${R.string.ic705_backend_close_timeout}"), service.aborts)
+        assertFalse(decoder.closed)
+        assertTrue(reconnectScheduler.tasks.isEmpty())
+
+        finishClose()
+        finishClose()
+
+        assertEquals(1, decoder.closeCalls.get())
+        assertEquals(1, service.aborts.size)
+        assertEquals(1, sessionFactory.sessions.size)
+        assertTrue(reconnectScheduler.tasks.isEmpty())
+    }
+
+    @Test
+    fun recoveryDoesNotReconnectWhenPttReleaseRemainsUnconfirmed() {
+        val service = FakeService()
+        val sessionFactory = FakeSessionFactory()
+        val reconnectScheduler = FakeReconnectScheduler()
+        val ctl = controller(
+            service = service,
+            sessionFactory = sessionFactory,
+            reconnectScheduler = reconnectScheduler,
+        )
+        ctl.start()
+        val first = sessionFactory.sessions.single()
+        first.isTransmitting = true
+
+        first.emitState(Ic705RxSessionEngine.Phase.RECONNECT_WAIT)
+
+        assertEquals(listOf("R${R.string.ic705_backend_close_incomplete}"), service.aborts)
+        assertTrue(reconnectScheduler.tasks.isEmpty())
+    }
+
+    @Test
     fun wifiMissingDuringRecoveryKeepsRetryingWithoutDefaultRouteSession() {
         val sessionFactory = FakeSessionFactory()
         val scheduler = FakeReconnectScheduler()
@@ -663,6 +741,76 @@ class Ic705WifiBackendControllerTest {
         current.emitState(Ic705RxSessionEngine.Phase.RECONNECT_WAIT)
         current.emitState(Ic705RxSessionEngine.Phase.FAILED)
         assertEquals(1_000L, scheduler.tasks.last().delayMillis)
+    }
+
+    @Test
+    fun immediateRestartWaitsForPriorSessionAndDecoderToClose() {
+        val gate = Ic705SessionGate()
+        val sessions = FakeSessionFactory()
+        val oldDecoder = FakeDecoderFactory()
+        val oldController = controller(sessionGate = gate, sessionFactory = sessions, decoderFactory = oldDecoder)
+        val retry = FakeReconnectScheduler()
+        val replacement = controller(sessionGate = gate, sessionFactory = sessions, reconnectScheduler = retry)
+        oldController.start()
+        lateinit var finishClose: () -> Unit
+        sessions.sessions.single().closeHandler = { finishClose = it }
+
+        oldController.stop()
+        replacement.start()
+        retry.runNext()
+        assertEquals(1, sessions.sessions.size)
+        assertFalse(oldDecoder.decoders.single().closed)
+
+        finishClose()
+        retry.runNext()
+        assertTrue(oldDecoder.decoders.single().closed)
+        assertEquals(2, sessions.sessions.size)
+        assertEquals(1, sessions.sessions.last().startCalls.get())
+        replacement.stop()
+    }
+
+    @Test
+    fun replacementCannotStartAfterPriorControllerFailsToConfirmPttRelease() {
+        val gate = Ic705SessionGate()
+        val sessions = FakeSessionFactory()
+        val oldController = controller(sessionGate = gate, sessionFactory = sessions)
+        oldController.start()
+        sessions.sessions.single().isTransmitting = true
+        oldController.stop()
+
+        val service = FakeService()
+        val replacement = controller(service = service, sessionGate = gate, sessionFactory = sessions)
+        replacement.start()
+
+        assertEquals(1, sessions.sessions.size)
+        assertEquals(listOf(service.getString(R.string.ic705_backend_close_incomplete)), service.aborts)
+        replacement.stop()
+    }
+
+    @Test
+    fun lateSafeCloseAfterTimeoutAllowsExplicitRestart() {
+        val gate = Ic705SessionGate()
+        val sessions = FakeSessionFactory()
+        val deadline = FakeReconnectScheduler()
+        val oldController = controller(sessionGate = gate, sessionFactory = sessions, closeDeadlineScheduler = deadline)
+        oldController.start()
+        lateinit var finishClose: () -> Unit
+        sessions.sessions.single().closeHandler = { finishClose = it }
+        oldController.stop()
+        deadline.runNext()
+
+        val service = FakeService()
+        val blockedStart = controller(service = service, sessionGate = gate, sessionFactory = sessions)
+        blockedStart.start()
+        assertEquals(1, sessions.sessions.size)
+        assertEquals(listOf(service.getString(R.string.ic705_backend_close_incomplete)), service.aborts)
+        blockedStart.stop()
+
+        finishClose()
+        val laterStart = controller(sessionGate = gate, sessionFactory = sessions)
+        laterStart.start()
+        assertEquals(2, sessions.sessions.size)
+        laterStart.stop()
     }
 
     @Test

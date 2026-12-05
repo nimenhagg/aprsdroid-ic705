@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import org.aprsdroid.app.PrefsWrapper
 import org.aprsdroid.app.R
 import org.aprsdroid.app.audio.FeedableAfskDecoder
+import org.aprsdroid.app.audio.GraywolfUnavailableException
 import org.aprsdroid.app.audio.PcmFormat
 import org.aprsdroid.app.audio.PcmSink
 import org.aprsdroid.app.ic705.android.Ic705AndroidSocketFactoryProvider
@@ -132,9 +133,15 @@ class Ic705RxDiagnosticActivity : ComponentActivity() {
         val attempt = ++activeAttempt
 
         val format = PcmFormat(Ic705AudioPacketCodec.SAMPLE_RATE_HZ, 1)
-        val decoder = FeedableAfskDecoder(format) {
-            decodedAx25Frames.incrementAndGet()
-            runOnUiThreadFor(attempt) { renderStatistics() }
+        val decoder = try {
+            FeedableAfskDecoder(format) {
+                decodedAx25Frames.incrementAndGet()
+                runOnUiThreadFor(attempt) { renderStatistics() }
+            }
+        } catch (_: GraywolfUnavailableException) {
+            statusTextState.value = getString(R.string.ic705_decoder_unavailable)
+            recordEvent(attempt = attempt, event = "DECODER_UNAVAILABLE")
+            return
         }
         activeDecoder = decoder
 

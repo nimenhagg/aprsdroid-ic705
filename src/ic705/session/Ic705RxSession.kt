@@ -139,6 +139,7 @@ class Ic705RxSession internal constructor(
     private val pendingCloseCallbacks = mutableListOf<() -> Unit>()
     private var closeComplete = false
     private val audioLifecycleLock = Any()
+    private val pttStartLock = Any()
     private val channels: MutableMap<Ic705ChannelRole, Ic705DatagramChannel> =
         java.util.Collections.synchronizedMap(EnumMap<Ic705ChannelRole, Ic705DatagramChannel>(Ic705ChannelRole::class.java))
     private val channelRuntimes: MutableMap<Ic705ChannelRole, ChannelRuntime> =
@@ -227,6 +228,11 @@ class Ic705RxSession internal constructor(
     /** Accessed only by the control executor. */
     private var restartResetDeliveredByClose = false
 
+    @Volatile
+    private var closingSockets = false
+    // Accessed only by the control executor.
+    private var afterRelease: (() -> Unit)? = null
+
     override val state: Ic705RxSessionEngine.State
         get() = engineState
 
@@ -306,7 +312,13 @@ class Ic705RxSession internal constructor(
         if (!sequenceCommitted) return false
 
         val started = try {
-            pttStateMachine.beginTransmission()
+            synchronized(pttStartLock) {
+                if (closed.get() || closingSockets || engineState.phase != Ic705RxSessionEngine.Phase.RECEIVING) {
+                    false
+                } else {
+                    pttStateMachine.beginTransmission()
+                }
+            }
         } catch (error: Exception) {
             Log.e(TAG, "transmit() failed to send PTT ON", error)
             synchronized(audioLifecycleLock) { txStartPending = false }
@@ -405,14 +417,12 @@ class Ic705RxSession internal constructor(
         }
         if (!initiateClose) return
 
+        // Interrupt cooperative writes before the control worker waits for the
+        // audio lifecycle barrier, including when close is requested from a state callback.
+        audioExecutor.shutdownNow()
         try {
             controlExecutor.execute {
-                try {
-                    // Interrupt a cooperative sink before closeSockets waits for the
-                    // lifecycle barrier held by an in-flight audio write.
-                    audioExecutor.shutdownNow()
-                    dispatch(Ic705RxSessionEngine.Event.Stop)
-                } finally {
+                dispatch(Ic705RxSessionEngine.Event.Stop) {
                     audioExecutor.shutdownNow()
                     txExecutor.shutdownNow()
                     pttStateMachine.shutdown()
@@ -472,16 +482,59 @@ class Ic705RxSession internal constructor(
         closeCallbacks.forEach(::safeCallback)
     }
 
-    private fun dispatch(event: Ic705RxSessionEngine.Event) {
-        val transition = Ic705RxSessionEngine.reduce(engineState, event)
-        val previousState = engineState
-        engineState = transition.state
-        logEngineEvent(event, previousState, transition.state)
-        if (previousState != transition.state) {
-            safeCallback { callbacks.onStateChanged(transition.state) }
-            updateStageTimeout(transition.state)
+    private fun dispatch(event: Ic705RxSessionEngine.Event, onComplete: (() -> Unit)? = null) {
+        if (afterRelease != null) {
+            if (event == Ic705RxSessionEngine.Event.Stop) {
+                afterRelease = { applyTransition(event, onComplete) }
+            }
+            return
         }
-        transition.actions.forEach(::executeAction)
+        val transition = Ic705RxSessionEngine.reduce(engineState, event)
+        if (Ic705RxSessionEngine.Action.CloseSockets !in transition.actions) {
+            applyTransition(event, onComplete)
+            return
+        }
+        val needsRelease = synchronized(pttStartLock) {
+            closingSockets = true
+            pttStateMachine.isTransmitting
+        }
+        afterRelease = { applyTransition(event, onComplete) }
+        if (needsRelease) {
+            // CI-V replies and PTT OFF retries both need this executor and an open socket.
+            pttStateMachine.forceRelease("Session leaving receive mode")
+        }
+        finishReleaseBeforeClose(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PTT_CLOSE_WAIT_MILLIS))
+    }
+
+    private fun finishReleaseBeforeClose(deadlineNanos: Long) {
+        if (pttStateMachine.isTransmitting && System.nanoTime() < deadlineNanos) {
+            controlExecutor.schedule({ finishReleaseBeforeClose(deadlineNanos) }, 25, TimeUnit.MILLISECONDS)
+            return
+        }
+        if (pttStateMachine.isTransmitting) AppLog.w(LOG_TAG, "ptt_close_unconfirmed")
+        val resume = checkNotNull(afterRelease)
+        afterRelease = null
+        try {
+            resume()
+        } finally {
+            closingSockets = false
+        }
+    }
+
+    private fun applyTransition(event: Ic705RxSessionEngine.Event, onComplete: (() -> Unit)?) {
+        try {
+            val previousState = engineState
+            val transition = Ic705RxSessionEngine.reduce(previousState, event)
+            engineState = transition.state
+            logEngineEvent(event, previousState, transition.state)
+            if (previousState != transition.state) {
+                safeCallback { callbacks.onStateChanged(transition.state) }
+                updateStageTimeout(transition.state)
+            }
+            transition.actions.forEach(::executeAction)
+        } finally {
+            onComplete?.invoke()
+        }
     }
 
     private fun executeAction(action: Ic705RxSessionEngine.Action) {
@@ -509,7 +562,7 @@ class Ic705RxSession internal constructor(
                 }
                 is Ic705RxSessionEngine.Action.SendOpenStreams -> openStreams(action.endpoints)
                 is Ic705RxSessionEngine.Action.ScheduleRetry -> {
-                    scheduleRetry(action.attempt, action.cooldown)
+                    if (!pttStateMachine.isTransmitting && !closed.get()) scheduleRetry(action.attempt, action.cooldown)
                 }
                 Ic705RxSessionEngine.Action.CancelRetryTimer -> cancelTask(TASK_RETRY)
                 Ic705RxSessionEngine.Action.NotifyAudioDiscontinuity -> {
@@ -697,7 +750,11 @@ class Ic705RxSession internal constructor(
         if (role == Ic705ChannelRole.AUDIO && looksLikeIc705Audio(datagram.data)) {
             enqueueAudio(expectedGeneration, runtime, datagram.data)
         } else {
-            submitForGeneration(expectedGeneration) { handleDatagram(runtime, datagram) }
+            submitForGeneration(expectedGeneration, acceptDuringClose = role == Ic705ChannelRole.CIV) {
+                if ((!closingSockets && !closed.get()) || role == Ic705ChannelRole.CIV) {
+                    handleDatagram(runtime, datagram)
+                }
+            }
         }
     }
 
@@ -1572,11 +1629,15 @@ class Ic705RxSession internal constructor(
         scheduledTasks.cancelAll()
     }
 
-    private fun submitForGeneration(expectedGeneration: Long, block: () -> Unit) {
-        if (closed.get()) return
+    private fun submitForGeneration(
+        expectedGeneration: Long,
+        acceptDuringClose: Boolean = false,
+        block: () -> Unit,
+    ) {
+        if (closed.get() && !acceptDuringClose) return
         try {
             controlExecutor.execute {
-                if (generation == expectedGeneration && !closed.get()) block()
+                if (generation == expectedGeneration && (!closed.get() || acceptDuringClose)) block()
             }
         } catch (_: RejectedExecutionException) {
             // Normal close race: a receive callback can arrive after executor shutdown.
@@ -1694,6 +1755,7 @@ class Ic705RxSession internal constructor(
         const val TAG = "Ic705RxSession"
         const val LOG_TAG = "IC705.SESSION"
         const val CLOSE_WAIT_SLICE_MILLIS = 2_000L
+        const val PTT_CLOSE_WAIT_MILLIS = 3_500L
         const val TASK_WATCHDOG = "watchdog"
         const val TASK_TOKEN_RENEWAL = "token-renewal"
         const val TASK_RETRY = "retry"
