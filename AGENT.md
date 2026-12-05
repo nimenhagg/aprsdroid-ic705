@@ -78,6 +78,8 @@ bash .github/scripts/build_graywolf_android.sh armeabi-v7a
 
 正式发布同步：`build.gradle` 版本、`CHANGELOG.md`、README 已发布能力、必要时的 AGENT 基线，以及 `Mod-v<major.minor.patch>` tag。
 
+正式版更新日志以当前发布提交与上一正式版 `Mod-v*` tag 的差异为准，覆盖期间已进入 Canary 的改动。
+
 Release workflow 按 ABI 构建 APK，覆盖测试/Lint、Graywolf、Hamlib、MapLibre、16 KiB ZIP 对齐、签名、ABI/SHA-256、checksums 和 R8 mapping。维护发布与对应源码归档时核对 [构建与验证](docs/BUILDING.md#发布构建)。
 
 ## 7. 不得反向恢复

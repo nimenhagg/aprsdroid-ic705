@@ -1,17 +1,26 @@
 ## [Mod-v2.8.1] - 2026-12-05
 
-- Android 版本代码更新为 `2026120501`。
+### 修复
 
-### Build
+- **IC-705 WLAN**：将 RX 音频处理与 TX 启动解耦，音频队列满时丢弃最旧的数据。改进会话替换及 PTT OFF 确认和重试，电台确认失败时由看门狗分批重试。
+- **地图与报文**：收到新报文后刷新可见的台站标记，台站和日志页面按数据库变更刷新。从原始报文恢复部分被错误解码的位置注释、对象注释和消息正文。
+- **消息**：修复重发延时的边界值，服务停止时取消待处理的发送工作。旋转屏幕时保留消息和日志状态。
 
-- 将 Android 工具链升级至 Gradle 9.8.1、AGP 9.4.1、Kotlin 2.5.0、SDK 37.2、Build Tools 37.0.0 和 NDK r30。
-- 更新 Compose BOM、AndroidX、OkHttp、Google Maps、CommonMark、测试依赖及 GitHub Actions。
-- 升级 Graywolf 0.14.14、Rust 1.100.1、JNI 0.22.4 和 MapLibre 13.8.0。同一 NDK 版本也用于 Hamlib 4.7.2。
+### 改进
 
-### Changed
+- 将电台后端、定位设置、台站详情、对话和其他 Compose 页面迁移到 ViewModel，统一页面布局和返回导航。用 Flow 更新地图、台站和消息界面，将部分数据库读写与待发消息扫描移至后台，并以事务执行数据库迁移。
+- 统一 IC-705 CONTROL、CI-V 和 AUDIO 通道的状态管理，拆分每条通道的看门狗判断。将 APRS 编码移入适配层，由 WLAN 会话接收 PCM。
+- Canary 调试包可以与稳定版并装，各自检查对应发布渠道。
 
-- 将 IC-705 的 APRS 报文编码放到适配层，通过 PCM 入口提交给 WLAN 会话。
+### 构建与文档
+
+- 将 Android 工具链升级至 Gradle 9.8.1、AGP 9.4.1、Kotlin 2.5.0、SDK 37.2、Build Tools 37.0.0 和 NDK r30，并更新 Compose BOM、AndroidX、OkHttp、Google Maps、CommonMark、测试依赖及 GitHub Actions。
+- 升级 Graywolf 至 0.14.14、Rust 至 1.100.1、JNI 至 0.22.4、MapLibre 至 13.8.0，并用 NDK r30 重编 Hamlib 4.7.2。
+- 新增 Compose、数据库迁移、IC-705 会话和 PTT 的回归测试，并在 CI 中校验架构约束。
 - 重写 README 和构建指南，校对发布资产、更新检查、离线地图与电台兼容性说明。
+- Android `versionCode` 为 `2026120501`。
+
+[与 Mod-v2.8.0 的完整比较](https://github.com/nimenhagg/aprsdroid-ic705/compare/Mod-v2.8.0...Mod-v2.8.1)
 
 ## [Mod-v2.8.0] - 2026-11-01
 
