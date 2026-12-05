@@ -8,7 +8,7 @@
 
 [下载 APK](https://github.com/nimenhagg/aprsdroid-ic705/releases/latest) · [项目网站](https://nimenhagg.github.io/aprsdroid-ic705/) · [更新日志](CHANGELOG.md) · [English](#english)
 
-**最新稳定版 / Latest release: `Mod-v2.8.0`**
+**最新稳定版 / Latest release: `Mod-v2.8.1`**
 
 </div>
 

@@ -6,7 +6,7 @@
 
 | 项目 | 当前值 |
 | --- | --- |
-| 最新 GitHub Release | `Mod-v2.8.0` |
+| 最新 GitHub Release | `Mod-v2.8.1` |
 | Android | minSdk 28 / compileSdk 37.2 / targetSdk 37 |
 | Build | Gradle 9.8.1 / AGP 9.4.1 / Java 17 |
 | Kotlin / Compose Compiler | 2.5.0 |
