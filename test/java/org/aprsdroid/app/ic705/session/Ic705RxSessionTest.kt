@@ -35,6 +35,7 @@ import org.aprsdroid.app.ic705.transport.Ic705DatagramChannel
 import org.aprsdroid.app.ic705.transport.Ic705DatagramChannelFactory
 import org.aprsdroid.app.ic705.transport.Ic705ReceivedDatagram
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import net.ab0oo.aprs.parser.Parser
@@ -840,6 +841,72 @@ class Ic705RxSessionTest {
     }
 
     @Test
+    fun latestAnnouncementReplacesSettleAndAcceptedStatusCancelsRetry() {
+        val timing = watchdogTiming().copy(connectionInfoRetryMillis = 31_007L)
+        SessionHarness(clock = TestClock(), config = testConfig(timing)).use { harness ->
+            val control = harness.advanceThroughTokenConfirmation()
+            fun announcement(identityByte: Byte, name: String) = connectionAnnouncement(
+                senderId = RADIO_ID,
+                receiverId = CONTROL_LOCAL_ID,
+                busy = false,
+            ).apply {
+                this[0x14] = 0x03
+                this[0x15] = 0x00
+                Ic705WireByteOrder.writeUInt16Le(this, 0x04, 0)
+                fill(identityByte, fromIndex = 0x20, toIndex = 0x40)
+                name.toByteArray(Charsets.US_ASCII).copyInto(this, destinationOffset = 0x40)
+            }
+            fun parameters() = control.sentPackets.filter {
+                it.size == Ic705ConnectionInfoCodec.PACKET_SIZE &&
+                    (it[0x14].toInt() and 0xff) == Ic705HandshakeCodec.REQUEST_REPLY_REQUEST &&
+                    (it[0x15].toInt() and 0xff) == CONNECTION_REQUEST_TYPE
+            }
+
+            val first = announcement(0x11, "First")
+            val latest = announcement(0x22, "Latest")
+            control.emit(first)
+            harness.drain()
+            val firstSettle = harness.tasks(timing.connectionInfoSettleMillis).single()
+            control.emit(latest)
+            harness.drain()
+            val latestSettle = harness.tasks(timing.connectionInfoSettleMillis).single()
+            assertTrue("The first settle future must be cancelled", firstSettle.isCancelled)
+            assertFalse(latestSettle.isCancelled)
+            assertTrue(parameters().isEmpty())
+
+            val settleTraceStart = harness.trace.size
+            harness.runTasks(latestSettle)
+            val request = parameters().single()
+            assertArrayEquals(latest.copyOfRange(0x20, 0x40), request.copyOfRange(0x20, 0x40))
+            assertArrayEquals(latest.copyOfRange(0x40, 0x60), request.copyOfRange(0x40, 0x60))
+            val retry = harness.tasks(timing.connectionInfoRetryMillis).single()
+            val settleTrace = harness.trace.drop(settleTraceStart)
+            val sent = settleTrace.indexOf("send:CONTROL:size-${Ic705ConnectionInfoCodec.PACKET_SIZE}")
+            val retryScheduled = settleTrace.indexOf("schedule:${timing.connectionInfoRetryMillis}")
+            assertTrue(settleTrace.toString(), sent >= 0 && sent < retryScheduled)
+
+            val statusTraceStart = harness.trace.size
+            val civPort = 51_002
+            val audioPort = 51_003
+            control.emit(connectedStatus(RADIO_ID, CONTROL_LOCAL_ID, civPort, audioPort))
+            harness.drain()
+            assertTrue("Accepted status must cancel the retry future", retry.isCancelled)
+            assertEquals(civPort, harness.factory.channel(CIV).remoteEndpoint?.port)
+            assertEquals(audioPort, harness.factory.channel(AUDIO).remoteEndpoint?.port)
+            val statusTrace = harness.trace.drop(statusTraceStart)
+            val opening = statusTrace.indexOf("phase:OPENING_STREAMS:null")
+            val cancelled = statusTrace.indexOf("cancel:${timing.connectionInfoRetryMillis}")
+            val civDiscovery = statusTrace.indexOf(discoverySend(CIV))
+            val audioDiscovery = statusTrace.indexOf(discoverySend(AUDIO))
+            assertTrue(
+                statusTrace.toString(),
+                opening >= 0 && opening < cancelled && cancelled < civDiscovery && civDiscovery < audioDiscovery,
+            )
+            assertEquals(1, parameters().size)
+        }
+    }
+
+    @Test
     fun explicitZeroPortStatusRemainsNegotiatingWithoutMalformedPacketIssue() {
         val harness = SessionHarness()
         try {
@@ -1367,6 +1434,7 @@ class Ic705RxSessionTest {
         private val manualDelays = setOf(
             timing.discoveryTimeoutMillis,
             timing.connectionInfoSettleMillis,
+            timing.connectionInfoRetryMillis,
             timing.initialReconnectMillis,
             Ic705PttStateMachine.DEFAULT_ACK_TIMEOUT_MS,
             Ic705PttStateMachine.DEFAULT_WATCHDOG_MS,
