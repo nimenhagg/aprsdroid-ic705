@@ -7,8 +7,7 @@ import android.util.Log
 
 import java.io.Closeable
 import net.ab0oo.aprs.parser.APRSPacket
-import org.aprsdroid.app.audio.Afsk1200PcmGenerator
-import org.aprsdroid.app.audio.Ax25PacketEncoder
+import org.aprsdroid.app.backend.encodeIc705AprsPcm
 import org.aprsdroid.app.ic705.protocol.Ic705CivDatagram
 import org.aprsdroid.app.ic705.protocol.Ic705CivDatagramCodec
 import org.aprsdroid.app.ic705.session.Ic705PttActions
@@ -52,7 +51,7 @@ import org.aprsdroid.app.ic705.transport.Ic705UdpChannel
 
 /**
  * Runtime coordinator for an IC-705 LAN session, managing both RX audio streaming
- * and TX modulation via CI-V and PTT control.
+ * and TX audio via CI-V and PTT control.
  *
  * Handles UDP control handshake/ping maintenance, CI-V commands and responses,
  * audio RX demodulation stream ingestion, and PTT state machine transitions with
@@ -150,7 +149,6 @@ class Ic705RxSession internal constructor(
     private val txExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ic705-tx").apply { isDaemon = true }
     }
-    private val afskPcmGenerator = Afsk1200PcmGenerator(sampleRateHz = Ic705AudioPacketCodec.SAMPLE_RATE_HZ)
     @Volatile
     private var channelSnapshot = Ic705ChannelSnapshot()
     @Volatile
@@ -247,9 +245,10 @@ class Ic705RxSession internal constructor(
     override val isTransmitting: Boolean
         get() = pttStateMachine.isTransmitting
 
-    override fun transmit(packet: APRSPacket): Boolean {
-        val encodedPacket = Ax25PacketEncoder.encode(packet)
-        val samples = afskPcmGenerator.generateSamples(encodedPacket)
+    /** APRSdroid compatibility entry point. The backend adapter supplies PCM directly. */
+    override fun transmit(packet: APRSPacket): Boolean = transmitPcm(encodeIc705AprsPcm(packet))
+
+    internal fun transmitPcm(samples: ShortArray): Boolean {
         val txSnapshot = synchronized(audioLifecycleLock) {
             val now = monotonicMillis()
             val cooldownRemaining = TX_COOLDOWN_GUARD_MILLIS - (now - lastTxCompletedMonotonicMillis)

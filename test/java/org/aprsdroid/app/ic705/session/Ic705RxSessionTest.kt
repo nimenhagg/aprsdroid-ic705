@@ -11,15 +11,22 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.FutureTask
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import net.ab0oo.aprs.parser.APRSPacket
+import net.ab0oo.aprs.parser.MessagePacket
+import org.aprsdroid.app.audio.Afsk1200PcmGenerator
+import org.aprsdroid.app.audio.Ax25CallsignException
+import org.aprsdroid.app.audio.Ax25PacketEncoder
 import org.aprsdroid.app.audio.PcmEncoding
 import org.aprsdroid.app.audio.PcmFormat
 import org.aprsdroid.app.audio.PcmSink
+import org.aprsdroid.app.backend.Ic705AprsRadioSession
 import org.aprsdroid.app.ic705.protocol.Ic705AudioPacketCodec
 import org.aprsdroid.app.ic705.protocol.Ic705ConnectionInfoCodec
 import org.aprsdroid.app.ic705.protocol.Ic705ControlPacket
@@ -34,9 +41,10 @@ import org.aprsdroid.app.ic705.transport.Ic705ChannelRole.CONTROL
 import org.aprsdroid.app.ic705.transport.Ic705DatagramChannel
 import org.aprsdroid.app.ic705.transport.Ic705DatagramChannelFactory
 import org.aprsdroid.app.ic705.transport.Ic705ReceivedDatagram
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import net.ab0oo.aprs.parser.Parser
 import org.aprsdroid.app.ic705.protocol.Ic705CivDatagram
@@ -384,6 +392,103 @@ class Ic705RxSessionTest {
             awaitUntil { audioChannel.sentPackets.any(::looksLikeAudioPayload) }
         } finally {
             harness.close()
+        }
+    }
+
+    @Test
+    fun aprsAdapterAndCompatibilityEntrySendSameAudioAsDirectPcm() {
+        val packet = testTxPacket()
+        val directSamples = Afsk1200PcmGenerator(Ic705AudioPacketCodec.SAMPLE_RATE_HZ)
+            .generateSamples(Ax25PacketEncoder.encode(packet))
+
+        fun transmitAndCapture(transmit: (Ic705RxSession) -> Boolean): List<ByteArray> {
+            SessionHarness(clock = TestClock()).use { harness ->
+                harness.advanceToReceiving()
+                val start = harness.trace.size
+                assertTrue(transmit(harness.session))
+                harness.emitCiv(2, 0xfb) // PTT ON ACK
+                val civ = harness.factory.channel(CIV)
+                assertTrue(civ.pttOffSent.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                harness.emitCiv(3, 0xfb) // PTT OFF ACK
+                assertFalse(harness.session.isTransmitting)
+                val pttFrames = civ.sentPackets.filter { frame ->
+                    frame.size == Ic705CivDatagramCodec.HEADER_SIZE + 8 &&
+                        frame[frame.lastIndex - 3] == 0x1c.toByte() &&
+                        frame[frame.lastIndex - 2] == 0x00.toByte()
+                }
+                assertEquals(listOf(1, 0), pttFrames.map { it[it.lastIndex - 1].toInt() })
+
+                val trace = harness.trace.drop(start)
+                val pttSend = "send:CIV:size-${Ic705CivDatagramCodec.HEADER_SIZE + 8}"
+                val on = trace.indexOf(pttSend)
+                val off = trace.lastIndexOf(pttSend)
+                assertTrue(
+                    trace.toString(),
+                    on >= 0 && on < trace.indexOf("send:AUDIO:audio") && trace.lastIndexOf("send:AUDIO:audio") < off,
+                )
+                return harness.factory.channel(AUDIO).sentPackets.filter(::looksLikeAudioPayload)
+            }
+        }
+
+        val expected = transmitAndCapture { it.transmitPcm(directSamples) }
+        assertTrue(expected.isNotEmpty())
+        val compatibility = transmitAndCapture { it.transmit(packet) }
+        val adapted = transmitAndCapture { Ic705AprsRadioSession(it).transmit(packet) }
+        for (actual in listOf(compatibility, adapted)) {
+            assertEquals(expected.size, actual.size)
+            expected.zip(actual).forEach { (expectedDatagram, actualDatagram) ->
+                assertArrayEquals(expectedDatagram, actualDatagram)
+            }
+        }
+    }
+
+    @Test
+    fun aprsEntrypointsStillEncodeBeforeSessionRejectsTransmit() {
+        SessionHarness(clock = TestClock()).use { harness ->
+            val invalid = APRSPacket("BG7XXXX", "APRS", arrayListOf(), MessagePacket("TARGET", "hello", "1"))
+            for (entry in listOf(harness.session, Ic705AprsRadioSession(harness.session))) {
+                assertThrows(Ax25CallsignException::class.java) { entry.transmit(invalid) }
+                assertFalse(entry.transmit(testTxPacket()))
+            }
+        }
+    }
+
+    @Test
+    fun blockedAprsEncodingOnCallerThreadAllowsIncomingPcm() {
+        val sink = CountingPcmSink()
+        SessionHarness(audioSink = sink, clock = TestClock()).use { harness ->
+            harness.advanceToReceiving()
+            val encodingStarted = CountDownLatch(1)
+            val resumeEncoding = CountDownLatch(1)
+            val packet = testTxPacket()
+            val transmit = FutureTask {
+                val caller = Thread.currentThread()
+                Ic705AprsRadioSession(harness.session) { input ->
+                    assertEquals(caller, Thread.currentThread())
+                    encodingStarted.countDown()
+                    assertTrue(resumeEncoding.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                    Afsk1200PcmGenerator(Ic705AudioPacketCodec.SAMPLE_RATE_HZ)
+                        .generateSamples(Ax25PacketEncoder.encode(input))
+                }.transmit(packet)
+            }
+            Thread(transmit, "APRS test caller").start()
+            try {
+                assertTrue(encodingStarted.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                assertFalse(transmit.isDone)
+                assertFalse(harness.session.isTransmitting)
+                val writesBefore = sink.writeCount.get()
+                harness.factory.channel(AUDIO).emit(audioDatagram(audioSequence = 2, pcmSample = 2))
+                harness.flushAudio()
+                harness.drain()
+                assertEquals(writesBefore + 1, sink.writeCount.get())
+                assertFalse(transmit.isDone)
+            } finally {
+                resumeEncoding.countDown()
+            }
+            assertTrue(transmit.get(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            harness.emitCiv(2, 0xfb)
+            assertTrue(harness.factory.channel(CIV).pttOffSent.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            harness.emitCiv(3, 0xfb)
         }
     }
 
@@ -1028,7 +1133,7 @@ class Ic705RxSessionTest {
     }
 
     @Test
-    fun transmitEncodingDoesNotBlockIncomingRxFramesOrOverflowAudioQueue() {
+    fun blockedPttSendDoesNotBlockIncomingRxFramesOrOverflowAudioQueue() {
         val sink = CountingPcmSink()
         val harness = SessionHarness(audioSink = sink)
         lateinit var civ: FakeChannel

@@ -14,6 +14,7 @@ import org.aprsdroid.app.Ax25PacketConsumer
 import org.aprsdroid.app.Ax25SubmitSink
 import org.aprsdroid.app.R
 import org.aprsdroid.app.audio.Ax25CallsignException
+import org.aprsdroid.app.backend.Ic705AprsRadioSession
 import org.aprsdroid.app.audio.Ax25PayloadEncodingException
 import org.aprsdroid.app.audio.FeedableAfskDecoder
 import org.aprsdroid.app.audio.GraywolfUnavailableException
@@ -659,7 +660,7 @@ class Ic705WifiBackendController(
             sdkAtLeast = { Build.VERSION.SDK_INT >= it },
             socketFactoryProvider = { Ic705AndroidSocketFactoryProvider.forCurrentWifi(context) },
             sessionFactory = { config, audioSink, callbacks, socketFactory ->
-                Ic705RxSession(config, audioSink, callbacks, socketFactory)
+                Ic705AprsRadioSession(Ic705RxSession(config, audioSink, callbacks, socketFactory))
             },
             fixedPortReuseCooldownMillis = FIXED_PORT_REUSE_COOLDOWN_MS,
             sessionGate = processSessionGate,
