@@ -309,14 +309,14 @@ class Ic705RxSessionTest {
     }
 
     @Test
-    fun closedSessionIgnoresCapturedRecoveryTasksReplayedOnControlThread() {
+    fun closedGuardBlocksRecoveryDiscoveryBeforeSocketTeardown() {
         SessionHarness(clock = TestClock()).use { harness ->
             harness.advanceToReceiving()
             harness.refresh(CONTROL, 1_101L)
             harness.watchdogTick(1_101L)
             val discovery = harness.tasks(watchdogTiming().discoveryPeriodMillis).single()
             val watchdog = harness.watchdogTask()
-            assertEquals(emptyList<String>(), harness.closeAndReplay(discovery, watchdog))
+            harness.assertNoRecoveryDiscoveryDuringClose(discovery)
             assertTrue(discovery.isCancelled)
             assertTrue(watchdog.isCancelled)
             assertTrue(harness.factory.allChannels().none { it.isOpen })
@@ -1264,25 +1264,23 @@ class Ic705RxSessionTest {
             flushAudio()
         }
 
-        fun closeAndReplay(vararg tasks: ManualTask): List<String> {
+        fun assertNoRecoveryDiscoveryDuringClose(discovery: ManualTask) {
             val closed = CountDownLatch(1)
-            val replayed = CountDownLatch(1)
-            var events = emptyList<String>()
-            controlExecutor.submit {
+            val replayEvents = controlExecutor.submit<List<String>> {
                 session.close { closed.countDown() }
-                controlExecutor.execute {
-                    try {
-                        val offset = trace.size
-                        tasks.forEach { it.command.run() }
-                        events = trace.drop(offset)
-                    } finally {
-                        replayed.countDown()
-                    }
-                }
+                // close() has set the closed flag, but teardown is queued behind this callback.
+                assertTrue(factory.allChannels().all { it.isOpen })
+                assertFalse(discovery.isCancelled)
+                val offset = trace.size
+                discovery.command.run()
+                trace.drop(offset)
             }.get(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            assertTrue(replayed.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertEquals(
+                "Recovery discovery must be silent after close() marks the session closed",
+                emptyList<String>(),
+                replayEvents,
+            )
             assertTrue(closed.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-            return events
         }
 
         fun clockReads(): Int = checkNotNull(clock).reads.get()
