@@ -1385,36 +1385,39 @@ class Ic705RxSession internal constructor(
             val timeout = ic705ChannelWatchdogTimeoutMillis(config.timing, role)
             val recovery = streamRecoveries[role]
 
-            if (recovery != null && lastRx > recovery.baselineRxMillis) {
-                streamRecoveries.remove(role)
-                cancelTask(discoveryTask(role))
-                cancelTask(discoveryTimeoutTask(role))
-                startPing(role)
-                if (role == Ic705ChannelRole.CIV && wireProfile.sendTrackedIdle) startIdle(role)
-                Log.i(TAG, "soft recovery succeeded role=$role attempt=${recovery.attempt} age=${age}ms")
-                safeCallback {
-                    callbacks.onStreamRecovery(
-                        Ic705StreamRecoveryEvent(
-                            role = role,
-                            outcome = Ic705StreamRecoveryOutcome.SUCCEEDED,
-                            attempt = recovery.attempt,
-                            ageMillis = age,
-                        ),
-                    )
-                }
-                continue
-            }
-
-            val decision = ic705WatchdogDecision(
+            val decision = ic705StreamWatchdogDecision(
                 role = role,
+                lastRxMillis = lastRx,
                 ageMillis = age,
                 timeoutMillis = timeout,
                 pttPossiblyAsserted = pttPossiblyAsserted,
                 activeRecoveryAttempt = recovery?.attempt,
+                activeRecoveryBaselineRxMillis = recovery?.baselineRxMillis,
                 recoveryDeadlineReached = recovery?.let { now >= it.deadlineMillis } ?: false,
                 maxSoftRecoveryAttempts = config.timing.streamRecoveryAttempts,
             )
             when (decision) {
+                Ic705WatchdogDecision.SOFT_RECOVERY_SUCCEEDED -> {
+                    val attempt = checkNotNull(recovery).attempt
+                    streamRecoveries.remove(role)
+                    cancelTask(discoveryTask(role))
+                    cancelTask(discoveryTimeoutTask(role))
+                    startPing(role)
+                    if (role == Ic705ChannelRole.CIV && wireProfile.sendTrackedIdle) startIdle(role)
+                    Log.i(TAG, "soft recovery succeeded role=$role attempt=${attempt} age=${age}ms")
+                    safeCallback {
+                        callbacks.onStreamRecovery(
+                            Ic705StreamRecoveryEvent(
+                                role = role,
+                                outcome = Ic705StreamRecoveryOutcome.SUCCEEDED,
+                                attempt = attempt,
+                                ageMillis = age,
+                            ),
+                        )
+                    }
+                    continue
+                }
+
                 Ic705WatchdogDecision.HEALTHY,
                 Ic705WatchdogDecision.WAIT_FOR_SOFT_RECOVERY -> continue
 

@@ -44,6 +44,7 @@ internal fun shouldSuppressIc705AudioWatchdog(
 internal enum class Ic705WatchdogDecision {
     HEALTHY,
     WAIT_FOR_SOFT_RECOVERY,
+    SOFT_RECOVERY_SUCCEEDED,
     START_SOFT_RECOVERY,
     RETRY_SOFT_RECOVERY,
     ESCALATE,
@@ -70,4 +71,30 @@ internal fun ic705WatchdogDecision(
     } else {
         Ic705WatchdogDecision.ESCALATE
     }
+}
+
+/** Decide from one sample after the session has applied any AUDIO suppression. */
+internal fun ic705StreamWatchdogDecision(
+    role: Ic705ChannelRole,
+    lastRxMillis: Long,
+    ageMillis: Long,
+    timeoutMillis: Long,
+    pttPossiblyAsserted: Boolean,
+    activeRecoveryAttempt: Int?,
+    activeRecoveryBaselineRxMillis: Long?,
+    recoveryDeadlineReached: Boolean,
+    maxSoftRecoveryAttempts: Int,
+): Ic705WatchdogDecision {
+    if (activeRecoveryBaselineRxMillis != null && lastRxMillis > activeRecoveryBaselineRxMillis) {
+        return Ic705WatchdogDecision.SOFT_RECOVERY_SUCCEEDED
+    }
+    return ic705WatchdogDecision(
+        role = role,
+        ageMillis = ageMillis,
+        timeoutMillis = timeoutMillis,
+        pttPossiblyAsserted = pttPossiblyAsserted,
+        activeRecoveryAttempt = activeRecoveryAttempt,
+        recoveryDeadlineReached = recoveryDeadlineReached,
+        maxSoftRecoveryAttempts = maxSoftRecoveryAttempts,
+    )
 }

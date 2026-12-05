@@ -99,6 +99,39 @@ class Ic705WatchdogPolicyTest {
     }
 
     @Test
+    fun freshSampleWinsEvenAtExpiredDeadlineAndAtHealthyAge() {
+        assertEquals(Ic705WatchdogDecision.SOFT_RECOVERY_SUCCEEDED, streamDecision(1_001L, deadlineReached = true))
+        assertEquals(
+            Ic705WatchdogDecision.SOFT_RECOVERY_SUCCEEDED,
+            streamDecision(1_001L, deadlineReached = false, age = 100L),
+        )
+    }
+
+    @Test
+    fun sampleAtOrBehindBaselineDoesNotCompleteRecovery() {
+        assertEquals(Ic705WatchdogDecision.WAIT_FOR_SOFT_RECOVERY, streamDecision(1_000L, deadlineReached = false))
+        assertEquals(Ic705WatchdogDecision.RETRY_SOFT_RECOVERY, streamDecision(1_000L, deadlineReached = true))
+        assertEquals(Ic705WatchdogDecision.RETRY_SOFT_RECOVERY, streamDecision(999L, deadlineReached = true))
+        assertEquals(
+            Ic705WatchdogDecision.HEALTHY,
+            streamDecision(1_000L, deadlineReached = true, age = 100L),
+        )
+    }
+
+    private fun streamDecision(lastRx: Long, deadlineReached: Boolean, age: Long = 101L) =
+        ic705StreamWatchdogDecision(
+            role = Ic705ChannelRole.CIV,
+            lastRxMillis = lastRx,
+            ageMillis = age,
+            timeoutMillis = 100L,
+            pttPossiblyAsserted = false,
+            activeRecoveryAttempt = 1,
+            activeRecoveryBaselineRxMillis = 1_000L,
+            recoveryDeadlineReached = deadlineReached,
+            maxSoftRecoveryAttempts = 2,
+        )
+
+    @Test
     fun audioWatchdogIsSuppressedWhilePttMayBeAssertedOrDuringRxResumeGrace() {
         assertTrue(
             shouldSuppressIc705AudioWatchdog(
