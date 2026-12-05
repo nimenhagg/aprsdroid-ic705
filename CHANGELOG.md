@@ -1,3 +1,16 @@
+## [Unreleased]
+
+### Build
+
+- 将 Android 工具链升级至 Gradle 9.8.1、AGP 9.4.1、Kotlin 2.5.0、SDK 37.2、Build Tools 37.0.0 和 NDK r30。
+- 更新 Compose BOM、AndroidX、OkHttp、Google Maps、CommonMark、测试依赖及 GitHub Actions。
+- 升级 Graywolf 0.14.14、Rust 1.100.1、JNI 0.22.4 和 MapLibre 13.8.0。同一 NDK 版本也用于 Hamlib 4.7.2。
+
+### Changed
+
+- 将 IC-705 的 APRS 报文编码放到适配层，通过 PCM 入口提交给 WLAN 会话。
+- 重写 README 和构建指南，校对发布资产、更新检查、离线地图与电台兼容性说明。
+
 ## [Mod-v2.8.0] - 2026-11-01
 
 ### Added

@@ -1,5 +1,5 @@
 # APRSdroid Mod：架构与实现约束
-> 这里放 README / AGENT 不应继续堆积的稳定技术细节。历史看 CHANGELOG，未来路线看 ROADMAP。
+本文记录 APRSdroid Mod 的运行时边界、数据流和回归约束。参见 [用户指南](../README.md) 和 [构建与验证](BUILDING.md)。
 
 ## 3. 代码、目录与构建结构
 
@@ -19,16 +19,11 @@
 | `androidTest/java/` | Android instrumentation 测试 |
 | `.github/workflows/` | 构建、测试、Lint、Release 和专项 CI |
 
-**逐文件许可**：`src/ic705/`、`src/radio/`、`src/hamlib/`、`src/diagnostic/`，以及 `src/backend/Ic705WifiBackend.kt`、`src/backend/UsbRadioBackend.kt`、`src/ui/screen/Ic705RxDiagnosticScreen.kt` 为独立编写文件，额外按 GPL-2.0-or-later 提供；`src/audio/`、`src/tncproto/`、`src/service/` 与其余顶层 `src/*.kt` 为上游派生，保持 GPL-2.0-only。范围、判定证据与下游使用方式见 [LICENSING.md](../LICENSING.md)。
+逐文件附加授权、判定证据与下游使用方式见 [LICENSING.md](../LICENSING.md)。
 
 AGP 9 使用 built-in Kotlin；不要重新应用 `org.jetbrains.kotlin.android`。Compose Compiler 与 Kotlin 基线保持一致。Java 17 是当前基线，没有明确需求和完整验证时不要仅为版本数字切换 Java 21。
 
-正式 GitHub Release 当前发布：
-
-- `arm64Opengl`，文件名与 ARMv7 保持同一命名规则，不使用额外 `Recommended_` 前缀
-- `arm32Opengl`
-
-源码还保留 ARM64 Vulkan、x86、x86_64 flavor。当前 Graywolf Android native helper 与正式本地 AFSK RX 只覆盖 ARM64/ARMv7；x86/x86_64 不属于本地 AFSK RX 的正式支持 ABI。不要未经产品/构建设计讨论重新合并 Universal APK。
+Release 工作流生成单 ABI APK。Graywolf Android 构建入口支持 ARM64、ARMv7、x86 和 x86_64，专项 CI 覆盖 ARM64 与 ARMv7。flavor 与发布渲染器见 [构建与验证](BUILDING.md#发布构建)。
 
 ### 3.1 Graywolf AFSK1200 RX 合同
 
@@ -55,8 +50,8 @@ Bluetooth SCO 8 kHz ───────────┘
 - Kotlin `reset()` 采用“先成功创建 replacement，再销毁旧 handle”的语义；`close()` 必须幂等并释放 native state。
 - Graywolf 默认 110-sample dedup window 是 44.1 kHz 假设，本项目固定语义为 **3 symbols**，按 `ceil(3 * sampleRate / 1200)` 动态计算：8 kHz=`20`，11.025 kHz=`28`，12 kHz=`30` samples。
 - synthetic test 至少覆盖 8 kHz / 11.025 kHz / 12 kHz clean round-trip、非 packet 边界分块，以及确定性的轻度幅度失衡/噪声/削波回归；synthetic 绿只能证明可重复的 DSP 基线，不代表真实 RF 弱信号性能。
-- Android ARM64/ARMv7 `.so` 必须由 CI 从源码生成到 `build/generated/rustJniLibs/<abi>/libaprs_graywolf.so`，不得把生成 `.so` 提交回源码 `libs/`。
-- Release 必须校验 JNI exports、单 ABI、16 KiB ELF/page alignment 与 APK 内 `.so` SHA-256，并随 tagged Release 提供 pinned Graywolf 对应源码归档。
+- 各 ABI 的 `.so` 由 CI 从源码生成到 `build/generated/rustJniLibs/<abi>/libaprs_graywolf.so`。生成目录为构建产物，源码归档使用对应的打包脚本。
+- Graywolf 构建校验 JNI 导出和 16 KiB ELF 对齐。发布流程校验单 ABI、APK 的 16 KiB ZIP 对齐和包内 `.so` 的 SHA-256。Graywolf 专项 CI 另生成与 pin 对应的源码归档。
 
 
 ### 3.2 数据库高并发与高吞吐量报文架构（必须遵守）
@@ -266,7 +261,7 @@ MapLibre 与 Google `MapView` 跟随 Compose destination / 宿主 Lifecycle；�
 
 `MapAct` / `GoogleMapAct` 只保留给坐标选择器和兼容入口，不应重新成为四个一级页面的默认导航实现。
 
-正式 ARM64/ARMv7 OpenGL APK 使用官方 MapLibre 13.8.0 AAR 的 Java/Kotlin API、资源和依赖，并在 Release CI 中以同版本源码构建的 `MinSizeRel` + IPO/LTO `libmaplibre.so` 替换对应 ABI 原生库。不要把这描述成项目维护了独立 MapLibre fork。
+正式 APK 使用官方 MapLibre AAR 的 Java/Kotlin API、资源和依赖。Release CI 以同版本源码构建 OpenGL `MinSizeRel` + IPO/LTO `libmaplibre.so`，替换 APK 内对应 ABI 的原生库。
 
 OSM 必须保留可识别 User-Agent 与可点击的 `© OpenStreetMap contributors`；不得批量抓取/预取整个区域瓦片。
 
@@ -279,7 +274,7 @@ OSM 必须保留可识别 User-Agent 与可点击的 `© OpenStreetMap contribut
 2. `Ic705WifiBackend` 适配 Service/Prefs 到 controller；
 3. controller 创建 generation 化的 `Ic705RxSession`；
 4. RX：Wi-Fi UDP → AUDIO codec → PCM16LE 12 kHz → `FeedableAfskDecoder` → Graywolf → AX.25/APRS；
-5. TX：APRS/AX.25 → 旧稳定 AFSK modulator 生成 PCM → CI-V PTT ON → AUDIO UDP → CI-V PTT OFF。
+5. TX：`Ic705AprsRadioSession` 将 APRS 报文编码为 AX.25 和 AFSK1200 PCM，调用 `Ic705RxSession.transmitPcm`。会话拥有 CI-V PTT、AUDIO UDP、排空和 OFF ACK 流程。
 
 默认 control 端口 UDP `50001`；CI-V / AUDIO 端口由会话协商。IC-705 codec 是 12 kHz；Graywolf RX 细节与其它 AudioRecord 采样率见 3.1。
 
@@ -384,14 +379,9 @@ OSM 必须保留可识别 User-Agent 与可点击的 `© OpenStreetMap contribut
 
 ## 11. 更新检查
 
-更新检查必须保持：
+Hub 启动时按默认开启的设置发起自动检查。自动检查只提示符合当前更新渠道的新版本，网络失败、解析失败和 Release 静默标记保持静默。设置中的手动检查可显示带静默标记的版本。
 
-- 只在用户点击“检查更新”后访问 GitHub Releases；
-- 不在 Application/Activity 启动时自动调用；
-- 不引入 WorkManager、Alarm、后台 Service 周期轮询；
-- 不自动下载或安装；
-- 发现新稳定版时只提示并打开 Release 页面；
-- 版本比较逻辑由 JVM 单测覆盖。
+检查由启动或用户操作触发。更新提示渲染 Markdown 发布说明，并提供打开 Release 页面入口。版本比较及静默标记由 JVM 单测覆盖。
 
 HTTP/HTTPS 外链统一通过 `UrlOpener` 请求 AndroidX Browser Custom Tabs，并保留系统 `ACTION_VIEW` fallback；不要强制 Chrome，也不要为普通外链内嵌 WebView。
 

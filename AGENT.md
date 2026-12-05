@@ -14,7 +14,7 @@
 | MapLibre | 13.8.0 |
 | Application ID | Release: `me.nimenhagg.aprsdroidic705mod`; Debug Canary: `me.nimenhagg.aprsdroidic705mod.debug` |
 
-README 必须区分 Latest release 与 Current main；未发布能力不得写成稳定版能力。正式 Release 当前为 ARM64/ARMv7 OpenGL。
+README 的稳定版说明以 GitHub Release 资产为准。当前源码的工具链、flavor 和构建命令见 [构建与验证](docs/BUILDING.md)。
 
 ## 2. 必须保持的不变量
 
@@ -78,7 +78,7 @@ bash .github/scripts/build_graywolf_android.sh armeabi-v7a
 
 正式发布同步：`build.gradle` 版本、`CHANGELOG.md`、README 已发布能力、必要时的 AGENT 基线，以及 `Mod-v<major.minor.patch>` tag。
 
-Release workflow 的实际检查以 CI 为准，应覆盖测试/Lint、ARM64/ARMv7 OpenGL、Graywolf、MapLibre、16 KiB alignment、签名、ABI/SHA-256、源码归档、checksums 和 R8 mapping。普通 main CI 绿不等于 Release 已发布。
+Release workflow 按 ABI 构建 APK，覆盖测试/Lint、Graywolf、Hamlib、MapLibre、16 KiB ZIP 对齐、签名、ABI/SHA-256、checksums 和 R8 mapping。维护发布与对应源码归档时核对 [构建与验证](docs/BUILDING.md#发布构建)。
 
 ## 7. 不得反向恢复
 

@@ -1,5 +1,11 @@
 # Structured diagnostics
 
-APRSdroid now keeps a small rotating JSONL event history under `noBackupFilesDir` in addition to Android logcat. The files survive process restarts and are bundled with a human-readable report when the user chooses **Share diagnostic logs**.
+**Share diagnostic logs** writes a ZIP with a human-readable `report.txt`
+and rotating JSONL history in `events/`. The event history survives process
+restarts in `noBackupFilesDir/diagnostic_events/`.
 
-The persistent event log is intended for lifecycle, crash, Android network and IC-705 session events. Sensitive fields such as passwords, passcodes, secrets, tokens and precise latitude/longitude values are automatically redacted.
+Use the report for the build version, source revision and device environment.
+Use the timeline in `events/` to follow app lifecycle, crashes, Android network
+events, IC-705 session recovery and PTT transitions. The structured logger
+redacts fields such as passwords, passcodes, tokens and precise latitude and
+longitude. Review the report and events before sharing.

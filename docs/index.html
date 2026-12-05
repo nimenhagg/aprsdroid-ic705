@@ -4,14 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>APRSdroid Mod — 现代化 Android APRS 终端 · IC-705 WLAN 与 Hamlib USB 电台直连</title>
-  <meta name="description" content="专为业余无线电爱好者打造的现代 Android APRS 终端 —— Icom IC-705 等 WLAN / USB 直连、400+ 款 Hamlib 电台支持、APRS 1.2 DAO 亚米级定位、气象站解析、PHG/RNG 覆盖半径估算、自适应多编码防乱码与优雅的 Material 3 界面。">
+  <meta name="description" content="Android APRS 客户端，支持 Icom IC-705 WLAN 直连、Hamlib USB 电台、APRS-IS、外置 TNC、地图和诊断日志。">
   <meta name="theme-color" content="#0F172A">
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
 
   <!-- Open Graph / Meta -->
   <meta property="og:type" content="website">
   <meta property="og:title" content="APRSdroid Mod — 现代化 Android APRS 终端">
-  <meta property="og:description" content="Icom IC-705 WLAN 直连 · 400+ 款 Hamlib USB 电台 · 现代协议全规格支持 · 纯正 Material 3 体验">
+  <meta property="og:description" content="Icom IC-705 WLAN 直连、Hamlib USB 电台、APRS-IS 和外置 TNC。">
   <meta property="og:image" content="assets/logo.svg">
 
   <script>
@@ -385,17 +385,6 @@
       border-color: var(--primary);
       box-shadow: 0 4px 20px var(--primary-glow);
     }
-    .download-badge {
-      position: absolute;
-      top: 16px;
-      right: 16px;
-      font-size: 0.75rem;
-      font-weight: 700;
-      padding: 2px 8px;
-      border-radius: 6px;
-      background: var(--primary);
-      color: #FFF;
-    }
     .dl-header h3 {
       font-size: 1.2rem;
       font-weight: 700;
@@ -428,6 +417,9 @@
       background: var(--primary);
       color: #FFF;
       border-color: var(--primary);
+    }
+    .btn-download + .btn-download {
+      margin-top: 8px;
     }
     .download-card.highlight .btn-download {
       background: var(--primary);
@@ -605,9 +597,9 @@
       <div class="hero-pill">
         <span>✨ 最新发布：Mod-v2.8.0 (2026-11-01)</span>
       </div>
-      <h1>专为 HAM 打造的现代化<br>Android APRS 终端</h1>
+      <h1>Android APRS 客户端</h1>
       <p class="lead">
-        Icom IC-705 等 WLAN / USB 直连 · 400+ 款 Hamlib 电台支持 · APRS 1.2 DAO 亚米级定位与气象站 · 告别中文乱码 · 纯正 Material 3 体验
+        用 Icom WLAN、Hamlib USB 电台、APRS-IS 或外置 TNC 收发 APRS。在手机上查看台站、地图、消息和报文。
       </p>
 
       <div class="hero-actions">
@@ -650,8 +642,7 @@
   <section id="features">
     <div class="container">
       <div class="section-header">
-        <h2 class="section-title">核心特性与技术亮点</h2>
-        <p class="section-desc">深度挖掘现代电台潜能，重塑 Android 平台上的 APRS 通联体验</p>
+        <h2 class="section-title">功能</h2>
       </div>
 
       <div class="features-grid">
@@ -660,34 +651,34 @@
           <div class="feature-icon">📻</div>
           <h3>Icom WLAN 直连与硬件联动</h3>
           <p>
-            支持 IC-705、IC-9700、IC-7610、IC-905 及自定义 CI-V 地址。通过 Wi-Fi 直连实现 AX.25 AFSK1200 12kHz 音频收发与 CI-V PTT 控制。<b>自动同步电台工作频率</b>，支持<b>优先使用电台机载 GPS 经纬度/航向/速度</b>发射信标。
+            提供 IC-705、IC-9700、IC-7610、IC-905 预置和自定义 CI-V 地址。通过 WLAN 收发 AFSK1200 音频，通过 CI-V 控制 PTT。IC-705 可同步工作频率，并可优先使用电台 GPS 发送位置。
           </p>
         </div>
 
         <!-- Feature 2 -->
         <div class="feature-card">
           <div class="feature-icon">🔌</div>
-          <h3>400+ 款 USB 电台支持 (Hamlib)</h3>
+          <h3>USB 电台与 Hamlib</h3>
           <p>
-            集成 Hamlib 4.7.2 原生核心，内置免 root 本地 Android USB CAT 环回桥与专用声卡输入/输出路由。精确依据音频采样率推算物理排空时序，彻底解决 PTT 释放挂起与长发空载波。
+            从 Hamlib 型号目录选择电台，通过 USB 串口控制 PTT，并分别选择 USB 音频输入和输出。实际兼容性取决于 CAT、PTT 和音频硬件。
           </p>
         </div>
 
         <!-- Feature 3 -->
         <div class="feature-card">
           <div class="feature-icon">🛰️</div>
-          <h3>现代 APRS 协议全规格实现</h3>
+          <h3>台站数据与报文</h3>
           <p>
-            <b>APRS 1.2 DAO</b> 亚米级定位（网格分辨率达约 11cm）；<b>APRS 101 第 9/10 章</b> PHG 功率/高度/增益/指向性设置与直频覆盖半径推算；<b>第 12 章 WX</b> 气象站解析；<b>第 13/14 章</b> 遥测通道深解与第三方报文递归中继追踪；<b>第 15 章 Queries</b>（?PING? / ?APRST / ?VER?）自动应答；协议字段清洗与 SQLite v5 平滑升级。
+            查看 DAO 位置、PHG/RNG、气象、遥测和第三方封装报文。支持对部分 APRS 查询自动限流应答。
           </p>
         </div>
 
         <!-- Feature 4 -->
         <div class="feature-card">
           <div class="feature-icon">🀄</div>
-          <h3>智能自适应编码 (告别乱码)</h3>
+          <h3>中文报文解码</h3>
           <p>
-            内置针对中国及亚太地区的双向评分探测模型，自适应解析 GB2312 / GBK / GB18030 与 UTF-8 字符集。独创 Latin-1 错误转码逆向还原修复算法，国内台站备注与天气播报零乱码。
+            兼容 GB2312、GBK、GB18030 和 UTF-8，并尝试修复部分由 Latin-1 误解码的内容。
           </p>
         </div>
 
@@ -696,16 +687,16 @@
           <div class="feature-icon">🗺️</div>
           <h3>双地图引擎与离线区域管理</h3>
           <p>
-            基于 MapLibre Native 提供高德地图、OpenStreetMap 及自定义栅格瓦片离线区域下载与缓存；内置 Google Maps SDK 支持谷歌普通与卫星底图。
+            支持高德、OpenStreetMap、自定义栅格，以及 Google 普通和卫星底图。离线区域下载仅用于允许此用法的自定义瓦片源，标准 OpenStreetMap 瓦片使用交互缓存。
           </p>
         </div>
 
         <!-- Feature 6 -->
         <div class="feature-card">
           <div class="feature-icon">⚡</div>
-          <h3>极致性能与现代架构</h3>
+          <h3>AFSK 接收与诊断</h3>
           <p>
-            100% 纯 Kotlin 现代架构与 Jetpack Compose + Material 3 统一底栏导航；本地 PCM AFSK1200 解调由 Graywolf 原生引擎支撑；R8 与原生编译深度裁减，安装包由近 100 MB 瘦身至约 44 MB。
+            Graywolf 负责本地 AFSK1200 接收。可导出诊断报告与事件日志，排查网络、会话、音频和 PTT 问题。
           </p>
         </div>
       </div>
@@ -717,19 +708,18 @@
     <div class="container">
       <div class="section-header">
         <h2 class="section-title">下载与安装</h2>
-        <p class="section-desc">当前稳定版本：<b>Mod-v2.8.0</b> (versionCode: 2026110101) · 适配 Android 9+ (API 28～37)</p>
+        <p class="section-desc">稳定版 <b>Mod-v2.8.0</b> · Android 9 或更新版本</p>
       </div>
 
       <div class="download-grid">
         <!-- ARM64 -->
         <div class="download-card highlight">
-          <span class="download-badge">主流推荐</span>
           <div class="dl-header">
-            <h3>ARM64-v8a</h3>
-            <p>适合近 7 年内绝大多数现代 64 位 Android 手机与平板（高通、联发科、麒麟等）。</p>
+            <h3>ARM64</h3>
+            <p>适合大多数 Android 手机与平板。</p>
           </div>
           <div class="dl-meta">
-            大小: 约 44 MB · OpenGL 渲染
+            arm64-v8a · OpenGL
           </div>
           <a href="https://github.com/nimenhagg/aprsdroid-ic705/releases/download/Mod-v2.8.0/APRSdroid-Mod-v2.8.0-arm64-v8a-opengl.apk" class="btn-download">
             下载 ARM64 APK
@@ -740,10 +730,10 @@
         <div class="download-card">
           <div class="dl-header">
             <h3>ARMv7 (32 位)</h3>
-            <p>适合较早期的老旧 Android 设备或特定车载中控屏幕车机。</p>
+            <p>适合支持 32 位 ARM 应用的设备。</p>
           </div>
           <div class="dl-meta">
-            大小: 约 43 MB · armeabi-v7a
+            armeabi-v7a · OpenGL
           </div>
           <a href="https://github.com/nimenhagg/aprsdroid-ic705/releases/download/Mod-v2.8.0/APRSdroid-Mod-v2.8.0-armeabi-v7a-opengl.apk" class="btn-download">
             下载 ARMv7 APK
@@ -762,6 +752,9 @@
           <a href="https://github.com/nimenhagg/aprsdroid-ic705/releases/download/Mod-v2.8.0/APRSdroid-Mod-v2.8.0-x86_64-opengl.apk" class="btn-download">
             下载 x86_64 APK
           </a>
+          <a href="https://github.com/nimenhagg/aprsdroid-ic705/releases/download/Mod-v2.8.0/APRSdroid-Mod-v2.8.0-x86-opengl.apk" class="btn-download">
+            下载 x86 APK
+          </a>
         </div>
       </div>
 
@@ -776,7 +769,6 @@
     <div class="container">
       <div class="section-header">
         <h2 class="section-title">电台连接配置指南</h2>
-        <p class="section-desc">简单几步，打通无线电台与 Android 手机的双向数据链路</p>
       </div>
 
       <div class="tabs-wrap">
@@ -792,7 +784,7 @@
           <ol>
             <li><strong>电台端开启 WLAN：</strong>以 IC-705 为例，进入 <code>MENU → SET → WLAN & Internet → WLAN</code> 开启无线局域网。</li>
             <li><strong>配置网络与用户：</strong>使用 Access Point 热点模式，或让手机与电台连入同一 Wi-Fi。在 <code>Network User / Pass</code> 中创建用户名和密码（最长 16 个 ASCII 字符），确认控制端口（默认 <code>50001</code>）。</li>
-            <li><strong>手机连接热点：</strong>手机连入电台 Wi-Fi；Android 提示“此网络无互联网连接”时选择<strong>保持连接</strong>。蜂窝移动数据仍可正常访问公网。</li>
+            <li><strong>手机连接热点</strong>。Android 提示此 Wi-Fi 无互联网时，选择保持连接。Android 17 需要授予本地网络权限。</li>
             <li><strong>APRSdroid Mod 设置：</strong>
               <ul>
                 <li>连接协议选择 <code>IC-705 Wi-Fi</code>；</li>
@@ -813,10 +805,9 @@
             <li><strong>APRSdroid Mod 设置：</strong>
               <ul>
                 <li>连接协议选择 <code>USB 电台 (Hamlib)</code>；</li>
-                <li>点击“电台型号”，在弹出列表中按品牌拼音快速检索您的机型；</li>
-                <li>系统将根据型号自动填充波特率与默认 CI-V 地址；</li>
-                <li>在“音频输入设备”与“音频输出设备”中选择识别到的 USB 声卡（如 USB Audio Device）；</li>
-                <li>微调“发射音量”滑块，防止过调制失真；发射时系统将依据采样率精确推算物理排空延时，保障 PTT 释放安全。</li>
+                <li>搜索电台型号，核对波特率和适用的 CI-V 地址。</li>
+                <li>分别选择 USB 音频输入和输出。</li>
+                <li>调整发射音量，并在电台上确认调制电平和 PTT 释放。</li>
               </ul>
             </li>
           </ol>
@@ -839,35 +830,34 @@
     <div class="container">
       <div class="section-header">
         <h2 class="section-title">常见问题 (FAQ)</h2>
-        <p class="section-desc">使用与配置过程中的高频疑问解答</p>
       </div>
 
       <div class="faq-list">
         <details>
           <summary>手机连上 IC-705 Wi-Fi 后，微信/网页无法上网怎么办？</summary>
           <p>
-            APRSdroid Mod 已经实现了严格的网络隔离：电台数据流仅绑定选定的 Wi-Fi Network Socket，不会把整机全局默认路由绑定到电台。只要您在手机设置中保持蜂窝移动数据开启，手机即可一边直连电台收发 APRS，一边通过 4G/5G 正常上网。
+            应用将电台流量限定在选定的 Wi-Fi 网络，公网流量走 Android 默认网络。检查蜂窝数据开关和手机的网络选择。
           </p>
         </details>
 
         <details>
-          <summary>为什么之前版本 PTT 释放偶发卡死或空载波长发？</summary>
+          <summary>电台持续发射时怎么办？</summary>
           <p>
-            在 Mod-v2.4.0+ 及后续版本中，已引入基于采样率和声卡缓冲长度的精准声卡物理排空时序计算模型，在音频完全输出后才释放 PTT，并配合双向 ACK 和后台 Watchdog 超时熔断保护，已彻底解决该偶发问题。
+            先从电台端解除 PTT，再停止应用服务。复现后可分享诊断日志，并注明电台型号、连接方式和故障时间。
           </p>
         </details>
 
         <details>
           <summary>国内台站中文备注乱码问题是如何解决的？</summary>
           <p>
-            本项目实现了解码前自适应编码探测器（GB2312 / GBK / GB18030 / UTF-8）与针对已错误解码 Latin-1 字节流的逆向还原修复算法，无论报文来自无线电直频还是 APRS-IS 网关，均可自动还原为正确的中文内容。
+            应用按常见编码尝试解码，并对部分 Latin-1 误解码做字节恢复。仍出现问题时，可记录接收路径和示例报文。
           </p>
         </details>
 
         <details>
           <summary>我应该下载哪个 APK 安装包？</summary>
           <p>
-            绝大多数近 6~7 年生产的 Android 手机都是 64 位 ARM 架构，请首选 <b>ARM64-v8a OpenGL</b> 安装包；如果您使用的是车载中控屏、旧款机顶盒或老款手机，请选择 <b>ARMv7</b>。
+            大多数手机使用 ARM64。请根据设备的 Android ABI 选择安装包。ARMv7 包需要系统支持 32 位 ARM 应用。
           </p>
         </details>
       </div>

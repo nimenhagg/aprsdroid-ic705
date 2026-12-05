@@ -1,13 +1,11 @@
 # 出处与工作记录 / Provenance
 
-本文件记录"电台连接与诊断"部分（见 [LICENSING.md](LICENSING.md) 第 1 节的 82 个文件）的来源、参考材料与核查记录，
-用于支撑这些文件**额外**按 GPL-2.0-or-later 提供这一授权。
+本文件记录电台连接与诊断文件的来源、参考材料与核查记录。逐文件范围见 [LICENSING.md](LICENSING.md#1-附加授权范围)。
 
 ## 1. 开发方式
 
 - 代码由**维护者主持、AI 辅助生成**：由维护者提出设计约束与验收标准，AI 生成实现，维护者负责审查、真机验证与发布。
-- 该说明与 [README](README.md) 中的 "AI-assisted development is used in this repository; maintainers remain responsible
-  for review, testing and releases." 一致。
+- 项目的开发与维护说明见 [README](README.md)。
 - 可核验的过程记录：本仓库的提交历史（IC-705 LAN 功能首个提交 `a68a0ae`）与真机测试记录。早期提交使用了未正确配置的 Git author email（显示为 `APRSdroid Contributor <contributor@aprsdroid.org>`）；该 Git 元数据是本地配置错误，不用于判断实际代码作者或版权归属。
 
 ### 当前工作记录
