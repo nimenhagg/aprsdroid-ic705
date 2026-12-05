@@ -2,14 +2,9 @@ package org.aprsdroid.app
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.os.Bundle
-import android.util.Base64
 import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,13 +12,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.gson.JsonObject
 import org.aprsdroid.app.ic705.diagnostic.Ic705RxDiagnosticActivity
 import org.aprsdroid.app.map.OnlineTileSources
-import org.aprsdroid.app.map.StationMapIconRenderer
+import org.aprsdroid.app.map.StationFeature
+import org.aprsdroid.app.map.MapLibreStationCache
+import org.aprsdroid.app.map.PROPERTY_CALL
+import org.aprsdroid.app.map.PROPERTY_ICON
+import org.aprsdroid.app.map.PROPERTY_LABELED_ICON
+import org.aprsdroid.app.map.updateMapLibreStations
 import org.aprsdroid.app.map.TileUrlTemplate
 import org.aprsdroid.app.ui.component.AboutDialogContent
 import org.aprsdroid.app.ui.navigation.MainRoutes
@@ -46,12 +49,8 @@ import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.RasterSource
 import org.maplibre.android.style.sources.TileSet
-import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
-import org.maplibre.geojson.Point
 import java.util.ArrayList
-import kotlin.math.ceil
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -63,8 +62,9 @@ class MapAct : MapLoaderBase(ServiceEventBus) {
 
     private lateinit var mapview: MapView
     private var map: MapLibreMap? = null
-    private var pendingStations = arrayListOf<Station>()
-    private val activeImageIds = linkedSetOf<String>()
+    private val pendingStations = MutableStateFlow<List<StationFeature>>(emptyList())
+    private var stationRenderer: Job? = null
+    private var styleRequest = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -204,6 +204,8 @@ class MapAct : MapLoaderBase(ServiceEventBus) {
     }
 
     override fun onDestroy() {
+        styleRequest++
+        stationRenderer?.cancel()
         if (::mapview.isInitialized) mapview.onDestroy()
         super.onDestroy()
     }
@@ -245,8 +247,9 @@ class MapAct : MapLoaderBase(ServiceEventBus) {
     }
 
     override fun onStationUpdate(sl: ArrayList<Station>) {
-        pendingStations = ArrayList(sl)
-        map?.style?.let { updateStationLayer(it, pendingStations) }
+        pendingStations.value = sl.map { station ->
+            StationFeature(station.call, station.symbol ?: "/$", station.lat, station.lon)
+        }
     }
 
     private fun applyRasterStyle(mode: MapMode) {
@@ -301,7 +304,8 @@ class MapAct : MapLoaderBase(ServiceEventBus) {
             setMinZoom(CALLSIGN_ZOOM)
         }
 
-        activeImageIds.clear()
+        val request = ++styleRequest
+        stationRenderer?.cancel()
         maplibreMap.setStyle(
             Style.Builder()
                 .withLayer(
@@ -313,48 +317,21 @@ class MapAct : MapLoaderBase(ServiceEventBus) {
                 .withLayer(stationIconLayer)
                 .withLayer(stationLabelLayer)
         ) { style ->
-            updateStationLayer(style, pendingStations)
-        }
-    }
-
-    private fun updateStationLayer(style: Style, stations: List<Station>) {
-        try {
-            activeImageIds.forEach { imageId ->
-                if (style.getImage(imageId) != null) style.removeImage(imageId)
-            }
-            activeImageIds.clear()
-
-            val iconSize = (24f * resources.displayMetrics.density).roundToInt().coerceAtLeast(24)
-            val symbolImages = mutableMapOf<String, String>()
-            val features = stations.mapIndexed { index, station ->
-                val symbol = station.symbol ?: "/$"
-                val iconId = symbolImages.getOrPut(symbol) {
-                    val id = "aprs-symbol-${StationMapIconRenderer.encodeImageId(symbol)}"
-                    val icon = MapModes.symbol2bitmap(symbol, iconSize).apply {
-                        this.density = resources.displayMetrics.densityDpi
+            if (request != styleRequest) return@setStyle
+            val cache = MapLibreStationCache()
+            stationRenderer = lifecycleScope.launch {
+                pendingStations.collect { snapshot ->
+                    try {
+                        updateMapLibreStations(this@MapAct, style, snapshot, STATION_SOURCE_ID, cache)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.e(TAG, "Station layer update failed", error)
+                    } finally {
+                        if (request == styleRequest) onStopLoading()
                     }
-                    style.addImage(id, icon)
-                    activeImageIds.add(id)
-                    id
                 }
-                val labeledIconId = "aprs-station-$index-${StationMapIconRenderer.encodeImageId(station.call)}"
-                style.addImage(labeledIconId, StationMapIconRenderer.createLabeledStationBitmap(this, station.call, symbol, iconSize))
-                activeImageIds.add(labeledIconId)
-
-                val properties = JsonObject().apply {
-                    addProperty(PROPERTY_CALL, station.call)
-                    addProperty(PROPERTY_ICON, iconId)
-                    addProperty(PROPERTY_LABELED_ICON, labeledIconId)
-                }
-                Feature.fromGeometry(Point.fromLngLat(station.lon, station.lat), properties)
             }
-
-            style.getSourceAs<GeoJsonSource>(STATION_SOURCE_ID)
-                ?.setGeoJson(FeatureCollection.fromFeatures(features.toTypedArray()))
-            onStopLoading()
-        } catch (e: Exception) {
-            Log.e(TAG, "updateStationLayer error", e)
-            onStopLoading()
         }
     }
 
@@ -479,8 +456,5 @@ class MapAct : MapLoaderBase(ServiceEventBus) {
         const val STATION_SOURCE_ID = "aprs-stations-source"
         const val STATION_ICON_LAYER_ID = "aprs-stations-icons"
         const val STATION_LABEL_LAYER_ID = "aprs-stations-labels"
-        const val PROPERTY_CALL = "call"
-        const val PROPERTY_ICON = "icon"
-        const val PROPERTY_LABELED_ICON = "labeled-icon"
     }
 }

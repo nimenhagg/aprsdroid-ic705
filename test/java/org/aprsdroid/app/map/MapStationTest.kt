@@ -29,4 +29,14 @@ class MapStationTest {
         assertTrue(next.contains(StationImage("TEST-2", station.symbol)))
         assertTrue(stationImages(emptyList()).isEmpty())
     }
+
+    @Test fun replacedImagesAreRetiredAfterTheNextSnapshot() {
+        val old = stationImages(listOf(station.feature))
+        val updated = stationImages(listOf(station.copy(symbol = "/-").feature))
+        val installed = old + updated
+        assertEquals(emptySet<StationImage>(), retiredStationImages(installed, updated, old))
+        assertEquals(old, retiredStationImages(installed, updated, updated))
+        assertEquals(installed, retiredStationImages(installed, emptySet(), updated))
+    }
+
 }

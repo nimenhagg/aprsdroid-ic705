@@ -37,16 +37,16 @@ import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.LatLng as GoogleLatLng
 import com.google.android.gms.maps.model.MarkerOptions
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.gson.JsonObject
 import org.aprsdroid.app.MapMode
 import org.aprsdroid.app.MapModes
+import org.aprsdroid.app.map.MapLibreStationCache
+import org.aprsdroid.app.map.PROPERTY_CALL
+import org.aprsdroid.app.map.PROPERTY_ICON
+import org.aprsdroid.app.map.PROPERTY_LABELED_ICON
+import org.aprsdroid.app.map.updateMapLibreStations
 import org.aprsdroid.app.MapTileType
 import org.aprsdroid.app.R
 import org.aprsdroid.app.map.MapStation
-import org.aprsdroid.app.map.StationFeature
-import org.aprsdroid.app.map.StationMapIconRenderer
-import org.aprsdroid.app.map.StationImage
-import org.aprsdroid.app.map.stationImages
 import org.aprsdroid.app.map.OnlineTileSources
 import org.aprsdroid.app.map.TileUrlTemplate
 import org.aprsdroid.app.ui.component.AboutDialogContent
@@ -68,17 +68,12 @@ import org.maplibre.android.style.sources.RasterSource
 import org.maplibre.android.style.sources.TileSet
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
-import org.maplibre.geojson.Point
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import kotlin.coroutines.coroutineContext
 
 data class OfflineMapDownloadArea(
     val west: Double,
@@ -299,7 +294,7 @@ private fun MapLibreEmbeddedRenderer(
         val style = readyStyle ?: return@LaunchedEffect
         snapshotFlow { latestStations.value }.conflate().collect { snapshot ->
             try {
-                updateMapLibreStations(context, style, snapshot, stationCache)
+                updateMapLibreStations(context, style, snapshot.map { it.feature }, STATION_SOURCE_ID, stationCache)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -642,69 +637,6 @@ private fun applyMapLibreRasterStyle(
     }
 }
 
-private class MapLibreStationCache {
-    val images = linkedSetOf<StationImage>()
-    var features: List<StationFeature>? = null
-    var previousImages: Set<StationImage> = emptySet()
-}
-
-private fun StationImage.imageId(): String =
-    if (call == null) "aprs-symbol-${StationMapIconRenderer.encodeImageId(symbol)}"
-    else "aprs-station-${StationMapIconRenderer.encodeImageId(call)}-${StationMapIconRenderer.encodeImageId(symbol)}"
-
-private suspend fun updateMapLibreStations(
-    context: Context,
-    style: Style,
-    stations: List<MapStation>,
-    cache: MapLibreStationCache
-) {
-    val snapshot = stations.map { it.feature }
-    // Comment-only changes do not affect MapLibre's symbol layer.
-    if (snapshot == cache.features) return
-    val wantedImages = stationImages(snapshot)
-    val missingImages = wantedImages - cache.images
-    val iconSize = (24f * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(24)
-    // Canvas/text rasterization and GeoJSON serialization never occupy the UI thread.
-    val (images, geoJson) = withContext(Dispatchers.Default) {
-        val images = missingImages.associateWith { key ->
-            ensureActive()
-            if (key.call == null) {
-                MapModes.symbol2bitmap(key.symbol, iconSize).apply {
-                    density = context.resources.displayMetrics.densityDpi
-                }
-            } else {
-                StationMapIconRenderer.createLabeledStationBitmap(context, key.call, key.symbol, iconSize)
-            }
-        }
-        val features = snapshot.map { station ->
-            ensureActive()
-            val properties = JsonObject().apply {
-                addProperty(PROPERTY_CALL, station.call)
-                addProperty(PROPERTY_ICON, StationImage(null, station.symbol).imageId())
-                addProperty(PROPERTY_LABELED_ICON, StationImage(station.call, station.symbol).imageId())
-            }
-            Feature.fromGeometry(Point.fromLngLat(station.lon, station.lat), properties)
-        }
-        images to FeatureCollection.fromFeatures(features).toJson()
-    }
-    images.entries.forEachIndexed { index, (key, bitmap) ->
-        coroutineContext.ensureActive()
-        style.addImage(key.imageId(), bitmap)
-        cache.images.add(key)
-        // Initial loads can contain many images; leave input/render callbacks time to run.
-        if (index % 8 == 7) yield()
-    }
-    style.getSourceAs<GeoJsonSource>(STATION_SOURCE_ID)?.setGeoJson(geoJson)
-    // Retain one previous generation while the native source update is processed asynchronously.
-    // Stable keys also mean an insertion cannot invalidate every later callsign image.
-    val retiredImages = cache.images - wantedImages -
-        (if (snapshot.isEmpty()) emptySet() else cache.previousImages)
-    retiredImages.forEach { style.removeImage(it.imageId()) }
-    cache.images.removeAll(retiredImages)
-    cache.previousImages = wantedImages
-    cache.features = snapshot
-}
-
 private fun handleMapLibreTap(
     context: Context,
     map: MapLibreMap,
@@ -772,6 +704,3 @@ private const val RASTER_LAYER_ID = "aprs-embedded-raster-layer"
 private const val STATION_SOURCE_ID = "aprs-embedded-stations-source"
 private const val STATION_ICON_LAYER_ID = "aprs-embedded-stations-icons"
 private const val STATION_LABEL_LAYER_ID = "aprs-embedded-stations-labels"
-private const val PROPERTY_CALL = "call"
-private const val PROPERTY_ICON = "icon"
-private const val PROPERTY_LABELED_ICON = "labeled-icon"
