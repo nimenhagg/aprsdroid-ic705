@@ -15,7 +15,6 @@ import org.aprsdroid.app.ic705.session.Ic705PttStateMachine
 import org.aprsdroid.app.ic705.session.Ic705TxAudioPacketizer
 
 import java.io.IOException
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.security.SecureRandom
 import java.util.concurrent.ArrayBlockingQueue
@@ -103,6 +102,18 @@ class Ic705RxSession internal constructor(
     )
     private val scheduledTasks = Ic705SessionTaskRegistry()
 
+    private val channelLifecycle = Ic705SessionChannelLifecycle(
+        config = config,
+        wireProfile = wireProfile,
+        udpChannels = udpChannels,
+        controlExecutor = controlExecutor,
+        tasks = scheduledTasks,
+        generation = { generation },
+        startFixedTask = { key, period, epoch, block -> startFixedTask(key, period, period, epoch, block) },
+        dispatch = { dispatch(it) },
+        installAudio = { epoch, localId, remoteId -> receiveAudio.install(epoch, localId, remoteId) },
+    )
+
     private val streamWatchdog = Ic705SessionStreamWatchdog(
         timing = config.timing,
         monotonicMillis = monotonicMillis,
@@ -110,9 +121,12 @@ class Ic705RxSession internal constructor(
             udpChannels[role]?.takeIf { it.remoteId != null }?.lastReceivedAtMillis
         },
         context = { "phase=${engineState.phase} generation=$generation" },
-        pauseStream = ::pauseStreamForRecovery,
-        rediscoverStream = ::startDiscoveryProbes,
-        resumeStream = ::resumeRecoveredStream,
+        pauseStream = { role ->
+            channelLifecycle.pauseStreamForRecovery(role)
+            if (role == Ic705ChannelRole.AUDIO) receiveAudio.recoverStream()
+        },
+        rediscoverStream = channelLifecycle::startDiscoveryProbes,
+        resumeStream = channelLifecycle::resumeRecoveredStream,
         reportRecovery = { event -> safeCallback { callbacks.onStreamRecovery(event) } },
         escalate = { role -> dispatch(Ic705RxSessionEngine.Event.RecoverableFailure("$role timeout")) },
     )
@@ -155,7 +169,6 @@ class Ic705RxSession internal constructor(
         state = { engineState },
         dispatch = { dispatch(it) },
     )
-    private var discoveredRadioAddress: InetAddress? = null
     private var txStartPending = false
 
     /** Accessed only by the control executor. */
@@ -352,7 +365,7 @@ class Ic705RxSession internal constructor(
             when (action) {
                 Ic705RxSessionEngine.Action.OpenSockets -> openSockets()
                 Ic705RxSessionEngine.Action.CloseSockets -> closeSockets(sendProtocolClose = true)
-                Ic705RxSessionEngine.Action.SendDiscovery -> startDiscovery(Ic705ChannelRole.CONTROL)
+                Ic705RxSessionEngine.Action.SendDiscovery -> channelLifecycle.startDiscovery(Ic705ChannelRole.CONTROL)
                 Ic705RxSessionEngine.Action.SendLogin -> sendLogin()
                 is Ic705RxSessionEngine.Action.SendTokenConfirmation -> {
                     sendTokenConfirmation(action.token)
@@ -369,7 +382,7 @@ class Ic705RxSession internal constructor(
                 Ic705RxSessionEngine.Action.CancelConnectionInfoTimers -> {
                     cancelConnectionInfoTimers()
                 }
-                is Ic705RxSessionEngine.Action.SendOpenStreams -> openStreams(action.endpoints)
+                is Ic705RxSessionEngine.Action.SendOpenStreams -> channelLifecycle.openStreams(action.endpoints)
                 is Ic705RxSessionEngine.Action.ScheduleRetry -> {
                     if (!pttStateMachine.isTransmitting && !closed) scheduleRetry(action.attempt, action.cooldown)
                 }
@@ -394,7 +407,6 @@ class Ic705RxSession internal constructor(
     private fun openSockets() {
         closeSockets(sendProtocolClose = false)
         val currentGeneration = generation
-        discoveredRadioAddress = null
         controlHandshake.reset(if (wireProfile.randomizeTokenRequest) randomInt() and 0xffff else 0)
         receiveAudio.resetFirstAudio()
         udpChannels.open(
@@ -428,7 +440,7 @@ class Ic705RxSession internal constructor(
         if (sendProtocolClose) bestEffortProtocolClose()
         udpChannels.close()
         streamWatchdog.clearRecoveries()
-        discoveredRadioAddress = null
+        channelLifecycle.reset()
         controlHandshake.reset()
         receiveAudio.resetFirstAudio()
     }
@@ -550,50 +562,12 @@ class Ic705RxSession internal constructor(
             Ic705ControlPacketCodec.TYPE_RETRANSMIT -> runtime.retransmit(data)
             Ic705ControlPacketCodec.TYPE_ARE_YOU_THERE -> runtime.replyToDiscovery(packet)
             Ic705ControlPacketCodec.TYPE_I_AM_HERE -> {
-                onChannelDiscovered(runtime, packet.senderId, source)
+                channelLifecycle.onChannelDiscovered(runtime, packet.senderId, source)
             }
-            Ic705ControlPacketCodec.TYPE_READY -> onChannelReady(runtime)
+            Ic705ControlPacketCodec.TYPE_READY -> channelLifecycle.onChannelReady(runtime)
             Ic705ControlPacketCodec.TYPE_DISCONNECT -> {
                 dispatch(Ic705RxSessionEngine.Event.RecoverableFailure("radio disconnected"))
             }
-        }
-    }
-
-    private fun onChannelDiscovered(
-        runtime: Ic705SessionChannels.Runtime,
-        remoteId: Int,
-        source: InetSocketAddress,
-    ) {
-        if (runtime.remoteId != null && !wireProfile.repeatReadyOnDuplicateDiscovery) return
-        runtime.remoteId = remoteId
-        runtime.channel.setRemoteEndpoint(source, lockSource = true)
-        if (runtime.role == Ic705ChannelRole.CONTROL) discoveredRadioAddress = source.address
-        cancelTask(discoveryTask(runtime.role))
-        cancelTask(discoveryTimeoutTask(runtime.role))
-        if (wireProfile.startPingBeforeReady) startPing(runtime.role)
-        runtime.sendUntracked(runtime.controlPacket(Ic705ControlPacketCodec.TYPE_READY, wireProfile.readySequence))
-        if (runtime.role == Ic705ChannelRole.CONTROL) {
-            dispatch(Ic705RxSessionEngine.Event.ControlDiscovered)
-        } else if (runtime.role == Ic705ChannelRole.AUDIO) {
-            receiveAudio.install(generation, runtime.localId, remoteId)
-        }
-    }
-
-    private fun onChannelReady(runtime: Ic705SessionChannels.Runtime) {
-        when (runtime.role) {
-            Ic705ChannelRole.CONTROL -> {
-                if (!wireProfile.startPingBeforeReady) startPing(runtime.role)
-                if (wireProfile.sendTrackedIdle) startIdle(runtime.role)
-                dispatch(Ic705RxSessionEngine.Event.ControlReady)
-            }
-            Ic705ChannelRole.CIV -> {
-                runtime.sendTracked(
-                    runtime.civOpenClosePacket(Ic705CivChannelAction.OPEN),
-                )
-                if (wireProfile.sendTrackedIdle) startIdle(runtime.role)
-                dispatch(Ic705RxSessionEngine.Event.CivReady)
-            }
-            Ic705ChannelRole.AUDIO -> dispatch(Ic705RxSessionEngine.Event.AudioReady)
         }
     }
 
@@ -635,88 +609,6 @@ class Ic705RxSession internal constructor(
                 udpChannels[Ic705ChannelRole.AUDIO]?.channel?.localPort,
             ),
         )
-    }
-
-    private fun openStreams(endpoints: Ic705RxSessionEngine.StreamEndpoints) {
-        val radioAddress = discoveredRadioAddress ?: config.radioAddress
-        udpChannels[Ic705ChannelRole.CIV]?.channel?.setRemoteEndpoint(
-            InetSocketAddress(radioAddress, endpoints.civPort),
-            lockSource = false,
-        )
-        udpChannels[Ic705ChannelRole.AUDIO]?.channel?.setRemoteEndpoint(
-            InetSocketAddress(radioAddress, endpoints.audioPort),
-            lockSource = false,
-        )
-        startDiscovery(Ic705ChannelRole.CIV)
-        startDiscovery(Ic705ChannelRole.AUDIO)
-    }
-
-    private fun startDiscovery(role: Ic705ChannelRole) {
-        val currentGeneration = generation
-        startDiscoveryProbes(role, currentGeneration)
-        replaceTask(
-            discoveryTimeoutTask(role),
-            controlExecutor.schedule(
-                {
-                    if (generation == currentGeneration && udpChannels[role]?.remoteId == null) {
-                        dispatch(Ic705RxSessionEngine.Event.RecoverableFailure("$role discovery timeout"))
-                    }
-                },
-                config.timing.discoveryTimeoutMillis,
-                TimeUnit.MILLISECONDS,
-            ),
-        )
-    }
-
-    private fun startDiscoveryProbes(role: Ic705ChannelRole) =
-        startDiscoveryProbes(role, generation)
-
-    private fun startDiscoveryProbes(role: Ic705ChannelRole, currentGeneration: Long) {
-        udpChannels[role]?.sendDiscoveryProbe()
-        startFixedTask(
-            key = discoveryTask(role),
-            initialDelayMillis = config.timing.discoveryPeriodMillis,
-            periodMillis = config.timing.discoveryPeriodMillis,
-            expectedGeneration = currentGeneration,
-        ) { udpChannels[role]?.sendDiscoveryProbe() }
-    }
-
-    private fun startPing(role: Ic705ChannelRole) {
-        val currentGeneration = generation
-        udpChannels[role]?.sendPing()
-        startFixedTask(
-            key = pingTask(role),
-            initialDelayMillis = config.timing.pingPeriodMillis,
-            periodMillis = config.timing.pingPeriodMillis,
-            expectedGeneration = currentGeneration,
-        ) { udpChannels[role]?.sendPing() }
-    }
-
-    private fun startIdle(role: Ic705ChannelRole) {
-        startFixedTask(
-            key = idleTask(role),
-            initialDelayMillis = config.timing.idleCheckPeriodMillis,
-            periodMillis = config.timing.idleCheckPeriodMillis,
-            expectedGeneration = generation,
-        ) {
-            val runtime = udpChannels[role] ?: return@startFixedTask
-            runtime.sendIdleIfDue()
-        }
-    }
-
-    private fun pauseStreamForRecovery(role: Ic705ChannelRole) {
-        cancelTask(pingTask(role))
-        cancelTask(idleTask(role))
-        cancelTask(discoveryTask(role))
-        cancelTask(discoveryTimeoutTask(role))
-        if (role == Ic705ChannelRole.AUDIO) receiveAudio.recoverStream()
-    }
-
-    private fun resumeRecoveredStream(role: Ic705ChannelRole) {
-        cancelTask(discoveryTask(role))
-        cancelTask(discoveryTimeoutTask(role))
-        startPing(role)
-        if (role == Ic705ChannelRole.CIV && wireProfile.sendTrackedIdle) startIdle(role)
     }
 
     private fun scheduleConnectionInfoSettle() =
@@ -921,11 +813,6 @@ class Ic705RxSession internal constructor(
     private fun safeCallback(block: () -> Unit) {
         runCatching(block)
     }
-
-    private fun discoveryTask(role: Ic705ChannelRole) = "discovery-$role"
-    private fun discoveryTimeoutTask(role: Ic705ChannelRole) = "discovery-timeout-$role"
-    private fun pingTask(role: Ic705ChannelRole) = "ping-$role"
-    private fun idleTask(role: Ic705ChannelRole) = "idle-$role"
 
     private companion object {
         const val TAG = "Ic705RxSession"

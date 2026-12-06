@@ -362,6 +362,31 @@ class Ic705RxSessionTest {
     }
 
     @Test
+    fun oldDiscoveryTimeoutDoesNotStopReplacementDuringDiscovery() {
+        val timing = watchdogTiming()
+        SessionHarness(clock = TestClock(), config = testConfig(timing, autoReconnect = true)).use { harness ->
+            harness.session.start()
+            harness.drain()
+            val oldTimeout = harness.tasks(timing.discoveryTimeoutMillis).single()
+
+            harness.runTasks(oldTimeout)
+            assertEquals(Ic705RxSessionEngine.Phase.RECONNECT_WAIT, harness.session.state.phase)
+            harness.runTasks(harness.tasks(timing.initialReconnectMillis).single())
+            val replacementTimeout = harness.tasks(timing.discoveryTimeoutMillis).single()
+            assertTrue(oldTimeout.isCancelled)
+
+            val offset = harness.trace.size
+            harness.runTasks(oldTimeout)
+            assertEquals(emptyList<String>(), harness.trace.drop(offset))
+            assertEquals(Ic705RxSessionEngine.Phase.CONTROL_DISCOVERY, harness.session.state.phase)
+
+            harness.runTasks(replacementTimeout)
+            assertEquals(Ic705RxSessionEngine.Phase.RECONNECT_WAIT, harness.session.state.phase)
+            assertEquals("CONTROL discovery timeout", harness.session.state.failureReason)
+        }
+    }
+
+    @Test
     fun retiredAudioRuntimeCannotSendOrRetransmitThroughReplacementSocket() {
         val factory = FakeChannelFactory {}
         val channels = Ic705SessionChannels(
@@ -699,6 +724,50 @@ class Ic705RxSessionTest {
                 41_001,
             ),
         )
+    }
+
+    @Test
+    fun controlDiscoveryKeepsProfileSpecificReadyPingAndLoginOrder() {
+        for (profile in Ic705RxWireProfile.values()) {
+            SessionHarness(wireProfile = profile).use { harness ->
+                harness.session.start()
+                harness.drain()
+                val control = harness.factory.channel(CONTROL)
+                val localId = if (profile == Ic705RxWireProfile.WFVIEW) CONTROL_LOCAL_ID else RIGPLANE_CONTROL_LOCAL_ID
+                val beforeDiscovery = control.sentPackets.size
+                control.emit(
+                    Ic705ControlPacketCodec.encode(
+                        Ic705ControlPacket(Ic705ControlPacketCodec.TYPE_I_AM_HERE, 0, RADIO_ID, localId),
+                    ),
+                )
+                harness.drain()
+
+                val discoveredPackets = control.sentPackets.drop(beforeDiscovery)
+                val ready = Ic705ControlPacketCodec.PACKET_SIZE
+                val ping = Ic705HandshakeCodec.PING_PACKET_SIZE
+                assertEquals(
+                    profile.name,
+                    if (profile == Ic705RxWireProfile.WFVIEW) listOf(ping, ready) else listOf(ready),
+                    discoveredPackets.map { it.size },
+                )
+                assertEquals(Ic705ControlPacketCodec.TYPE_READY, Ic705ControlPacketCodec.decode(discoveredPackets.last()).type)
+
+                val beforeReady = control.sentPackets.size
+                control.emit(
+                    Ic705ControlPacketCodec.encode(
+                        Ic705ControlPacket(Ic705ControlPacketCodec.TYPE_READY, 1, RADIO_ID, localId),
+                    ),
+                )
+                harness.drain()
+
+                val login = Ic705HandshakeCodec.LOGIN_REQUEST_PACKET_SIZE
+                assertEquals(
+                    profile.name,
+                    if (profile == Ic705RxWireProfile.WFVIEW) listOf(login) else listOf(ping, login),
+                    control.sentPackets.drop(beforeReady).map { it.size },
+                )
+            }
+        }
     }
 
     @Test
