@@ -143,10 +143,19 @@ class AprsService : Service() {
 
     }
 
-    private fun startNotifier(status: String, activity: LiveActivity) {
+    private fun startNotifier(status: String, activity: LiveActivity, onStarted: () -> Unit = {}) {
         liveStatusVersion.incrementAndGet()
-        ServiceNotifier.instance.start(this, status, liveStatus(activity))
-        notifyLiveStatusChanged()
+        val started = ServiceNotifier.instance.start(this, status, liveStatus(activity)) {
+            notifyLiveStatusChanged()
+            onStarted()
+        }
+        if (!started) {
+            val message = getString(R.string.service_foreground_start_failed)
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            serviceSettings.serviceRunning = false
+            ServiceEventBus.updateLiveStatus(liveStatus(LiveActivity.ERROR))
+            stopSelf()
+        }
     }
 
     private fun markTransientLiveStatus(activity: LiveActivity, holdMillis: Long) {
@@ -287,23 +296,19 @@ class AprsService : Service() {
             getString(R.string.service_start)
         }
 
-        showToast(String.format(toastString, serviceSettings.locationSourceName, serviceSettings.backendName))
-
-        val callssid = serviceSettings.callSsid
-        startNotifier(callssid, LiveActivity.CONNECTING)
-
-        if (!serviceRuntimeState.isRunning) {
-            serviceRuntimeState.markStarted()
-            startPoster()
-            ContextCompat.registerReceiver(
-                this, msgNotifier,
-                IntentFilter(MESSAGETX),
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-        } else {
-            onPosterStarted()
-            if (isOnce) {
-                triggerImmediateLocation()
+        startNotifier(serviceSettings.callSsid, LiveActivity.CONNECTING) {
+            showToast(String.format(toastString, serviceSettings.locationSourceName, serviceSettings.backendName))
+            if (!serviceRuntimeState.isRunning) {
+                serviceRuntimeState.markStarted()
+                startPoster()
+                ContextCompat.registerReceiver(
+                    this, msgNotifier,
+                    IntentFilter(MESSAGETX),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+            } else {
+                onPosterStarted()
+                if (isOnce) triggerImmediateLocation()
             }
         }
     }
@@ -327,20 +332,20 @@ class AprsService : Service() {
         val locInfo = locSource.start(singleShot)
         val callssid = serviceSettings.callSsid
         val message = "$callssid: $locInfo"
-        startNotifier(message, LiveActivity.READY)
+        startNotifier(message, LiveActivity.READY) {
+            msgService.sendPendingMessages()
 
-        msgService.sendPendingMessages()
+            sendBroadcast(
+                privateIntent(this, SERVICE_STARTED)
+                    .putExtra(API_VERSION, API_VERSION_CODE)
+                    .putExtra(CALLSIGN, callssid)
+            )
 
-        sendBroadcast(
-            privateIntent(this, SERVICE_STARTED)
-                .putExtra(API_VERSION, API_VERSION_CODE)
-                .putExtra(CALLSIGN, callssid)
-        )
-
-        if (!singleShot) {
-            serviceSettings.serviceRunning = true
-        } else {
-            triggerImmediateLocation()
+            if (!singleShot) {
+                serviceSettings.serviceRunning = true
+            } else {
+                triggerImmediateLocation()
+            }
         }
     }
 

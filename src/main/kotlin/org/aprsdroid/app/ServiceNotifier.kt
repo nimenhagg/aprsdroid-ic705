@@ -12,9 +12,11 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.net.toUri
+import org.aprsdroid.app.diagnostic.AppLog
 import org.aprsdroid.app.notification.LiveUpdates
 import org.aprsdroid.app.notification.ServiceLiveStatus
 import org.aprsdroid.app.service.ForegroundServiceTypeResolver
+import org.aprsdroid.app.service.promoteToForeground
 import org.aprsdroid.app.ui.navigation.MainRoutes
 
 class ServiceNotifier {
@@ -59,12 +61,14 @@ class ServiceNotifier {
     fun newNotificationBuilder(ctx: Context, channel: String): Notification.Builder =
         Notification.Builder(ctx, channel)
 
-    fun newNotification(ctx: Context, status: String): Notification {
+    fun newNotification(ctx: Context, status: String): Notification =
+        newNotification(ctx, status, lastLiveStatus)
+
+    private fun newNotification(ctx: Context, status: String, liveStatus: ServiceLiveStatus?): Notification {
         val i = Intent(ctx, APRSdroid::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val appname = ctx.resources.getString(R.string.app_name)
-        val liveStatus = lastLiveStatus
         val displayStatus = liveStatus?.detailText(ctx) ?: status
         val nb = newNotificationBuilder(ctx, "status")
             .setContentTitle(appname)
@@ -187,32 +191,30 @@ class ServiceNotifier {
         } catch (_: Exception) {}
     }
 
-    fun start(ctx: Service, status: String) {
-        start(ctx, status, null)
-    }
-
-    internal fun start(ctx: Service, status: String, liveStatus: ServiceLiveStatus?) {
-        lastStatus = status
-        if (liveStatus != null) lastLiveStatus = liveStatus
-        setupChannels(ctx)
-        val serviceType = if (ctx is AprsService) {
-            ForegroundServiceTypeResolver.resolve(ctx)
-        } else {
-            0
-        }
-        try {
-            ServiceCompat.startForeground(ctx, SERVICE_NOTIFICATION, newNotification(ctx, status), serviceType)
-        } catch (_: Exception) {
-            val fallbackType = if (ctx is AprsService) {
-                ForegroundServiceTypeResolver.fallbackType()
-            } else {
-                0
-            }
-            try {
-                ServiceCompat.startForeground(ctx, SERVICE_NOTIFICATION, newNotification(ctx, status), fallbackType)
-            } catch (_: Exception) {}
-        }
-    }
+    internal fun start(
+        ctx: AprsService,
+        status: String,
+        liveStatus: ServiceLiveStatus,
+        onStarted: () -> Unit,
+    ): Boolean = promoteToForeground(
+            start = { fallback ->
+                setupChannels(ctx)
+                val type = if (fallback) ForegroundServiceTypeResolver.fallbackType()
+                    else ForegroundServiceTypeResolver.resolve(ctx)
+                ServiceCompat.startForeground(
+                    ctx, SERVICE_NOTIFICATION, newNotification(ctx, status, liveStatus), type,
+                )
+            },
+            onFailure = { fallback, error ->
+                if (fallback) AppLog.e("ServiceNotifier", "foreground_service_start_failed", error = error)
+                else AppLog.w("ServiceNotifier", "foreground_service_retry", error = error)
+            },
+            onStarted = {
+                lastStatus = status
+                lastLiveStatus = liveStatus
+                onStarted()
+            },
+        )
 
     fun refresh(ctx: Context) {
         if (!AprsService.running) return

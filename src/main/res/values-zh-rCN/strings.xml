@@ -535,4 +535,5 @@
     <string name="setting_ic705_sync_freq_summary">通过 CI-V 读取 IC-705 当前频点并更新语音信标频率 (QRG)</string>
     <string name="setting_ic705_use_gps">使用 IC-705 内置 GPS 定位</string>
     <string name="setting_ic705_use_gps_summary">接收 IC-705 的 GPS 卫星定位数据作为定位源，节省手机电量</string>
+<string name="service_foreground_start_failed">无法启动 APRS 前台服务。</string>
 </resources>
