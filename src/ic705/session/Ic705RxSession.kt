@@ -31,7 +31,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import org.aprsdroid.app.audio.PcmSink
 import org.aprsdroid.app.diagnostic.AppLog
-import org.aprsdroid.app.ic705.protocol.Ic705AudioPacketCodec
 import org.aprsdroid.app.ic705.protocol.Ic705CivChannelAction
 import org.aprsdroid.app.ic705.protocol.Ic705CivOpenClosePacket
 import org.aprsdroid.app.ic705.protocol.Ic705ControlPacket
@@ -139,13 +138,8 @@ class Ic705RxSession internal constructor(
     private val streamRecoveries =
         EnumMap<Ic705ChannelRole, StreamRecoveryState>(Ic705ChannelRole::class.java)
 
-    private val txExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "ic705-tx").apply { isDaemon = true }
-    }
     @Volatile
     private var channelSnapshot = Ic705ChannelSnapshot()
-    @Volatile
-    private var lastTxCompletedMonotonicMillis = 0L
 
     @Volatile
     private var audioWatchdogGraceUntilMillis = 0L
@@ -212,10 +206,19 @@ class Ic705RxSession internal constructor(
     /** Accessed only by the control executor. */
     private var restartResetDeliveredByClose = false
 
+    private val transmitAudio = Ic705SessionTransmitAudio(
+        ptt = pttStateMachine,
+        monotonicMillis = monotonicMillis,
+        isClosed = { closed },
+        phase = { engineState.phase },
+        isAudioOpen = { channels[Ic705ChannelRole.AUDIO]?.isOpen == true },
+        sendAudio = { sendTracked(Ic705ChannelRole.AUDIO, it) },
+    )
+
     private val shutdown = Ic705SessionShutdown(
         controlExecutor = controlExecutor,
         audioExecutor = audioExecutor,
-        txExecutor = txExecutor,
+        txExecutor = transmitAudio.executor,
         ptt = pttStateMachine,
         pttStartLock = pttStartLock,
         dispatchStop = { onComplete -> dispatch(Ic705RxSessionEngine.Event.Stop, onComplete) },
@@ -270,8 +273,7 @@ class Ic705RxSession internal constructor(
 
     internal fun transmitPcm(samples: ShortArray): Boolean {
         val txSnapshot = synchronized(audioLifecycleLock) {
-            val now = monotonicMillis()
-            val cooldownRemaining = TX_COOLDOWN_GUARD_MILLIS - (now - lastTxCompletedMonotonicMillis)
+            val cooldownRemaining = transmitAudio.cooldownRemainingMillis()
             if (cooldownRemaining > 0) {
                 Log.w(TAG, "transmit() rejected by cooldown guard (${cooldownRemaining}ms remaining)")
                 return false
@@ -345,69 +347,8 @@ class Ic705RxSession internal constructor(
             Log.w(TAG, "transmit() pttStateMachine.beginTransmission() returned false")
             return false
         }
-        startTxAudioStreaming(datagrams)
+        transmitAudio.start(datagrams)
         return true
-    }
-
-    private fun startTxAudioStreaming(datagrams: List<ByteArray>) {
-        pttStateMachine.onAudioStreamingStarted()
-        try {
-            txExecutor.execute {
-                try {
-                    val samplesPerPacket = Ic705AudioPacketCodec.SAMPLES_PER_PACKET
-                    val sampleRateHz = Ic705AudioPacketCodec.SAMPLE_RATE_HZ
-                    val packetDurationNs = (samplesPerPacket.toLong() * 1_000_000_000L) / sampleRateHz
-                    // 60ms Pre-roll lead cushion fills IC-705 DSP jitter buffer to prevent underruns
-                    val leadNs = 60_000_000L
-                    val startNs = System.nanoTime()
-
-                    for ((index, datagram) in datagrams.withIndex()) {
-                        if (!pttStateMachine.canStreamAudio || closed || engineState.phase != Ic705RxSessionEngine.Phase.RECEIVING) {
-                            Log.w(TAG, "startTxAudioStreaming: aborted at packet $index (canStreamAudio=${pttStateMachine.canStreamAudio}, pttState=${pttStateMachine.state}, closed=${closed}, phase=${engineState.phase})")
-                            break
-                        }
-                        val targetNs = startNs + (index * packetDurationNs) - leadNs
-                        while (true) {
-                            val diffNs = targetNs - System.nanoTime()
-                            if (diffNs <= 0) break
-                            if (diffNs > 3_000_000L) {
-                                Thread.sleep(1)
-                            } else {
-                                Thread.yield()
-                            }
-                        }
-                        val audioChannel = channels[Ic705ChannelRole.AUDIO]
-                        if (audioChannel == null || !audioChannel.isOpen) {
-                            Log.w(TAG, "startTxAudioStreaming: AUDIO channel closed during transmission at packet $index")
-                            break
-                        }
-                        sendTracked(Ic705ChannelRole.AUDIO, datagram)
-                    }
-
-                    if (pttStateMachine.canStreamAudio && !closed) {
-                        pttStateMachine.onAudioStreamingFinished()
-                        Thread.sleep(TX_DRAIN_WAIT_MILLIS)
-                    }
-                } catch (e: InterruptedException) {
-                    Log.w(TAG, "startTxAudioStreaming: interrupted")
-                    Thread.currentThread().interrupt()
-                } catch (e: Throwable) {
-                    Log.e(TAG, "startTxAudioStreaming: error during TX streaming", e)
-                    pttStateMachine.forceRelease("Streaming error: ${e.message}")
-                } finally {
-                    pttStateMachine.finishTransmission()
-                    lastTxCompletedMonotonicMillis = monotonicMillis()
-                }
-            }
-        } catch (e: RejectedExecutionException) {
-            Log.e(TAG, "startTxAudioStreaming: TX executor rejected execution", e)
-            pttStateMachine.forceRelease("TX executor shut down")
-            lastTxCompletedMonotonicMillis = monotonicMillis()
-        } catch (e: Throwable) {
-            Log.e(TAG, "startTxAudioStreaming: unexpected error", e)
-            pttStateMachine.forceRelease("Unexpected error: ${e.message}")
-            lastTxCompletedMonotonicMillis = monotonicMillis()
-        }
     }
 
     override fun close() {
@@ -1413,8 +1354,6 @@ class Ic705RxSession internal constructor(
         const val TASK_TOKEN_RENEWAL = "token-renewal"
         const val TASK_RETRY = "retry"
         const val TASK_STAGE_TIMEOUT = "stage-timeout"
-        const val TX_DRAIN_WAIT_MILLIS = 150L
-        const val TX_COOLDOWN_GUARD_MILLIS = 300L
 
         val WATCHDOG_ROLE_ORDER = arrayOf(
             Ic705ChannelRole.CONTROL,
