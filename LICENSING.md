@@ -24,7 +24,7 @@
 | `src/main/kotlin/org/aprsdroid/app/backend/Ic705AprsRadioSession.kt` | 1 | IC-705 APRS 发包适配，调用现有编码器 |
 | `src/main/kotlin/org/aprsdroid/app/backend/UsbRadioBackend.kt` | 1 | USB/Hamlib 电台后端适配 |
 | `src/main/kotlin/org/aprsdroid/app/ui/screen/Ic705RxDiagnosticScreen.kt` | 1 | IC-705 实时诊断界面 |
-| `src/test/kotlin/org/aprsdroid/app/{ic705,radio,hamlib}/**` | 33 | 上述功能的单元测试 |
+| `src/test/kotlin/org/aprsdroid/app/{ic705,radio,hamlib}/**` | 37 | 上述功能的单元测试 |
 
 合计 98 个 Kotlin 文件。
 
