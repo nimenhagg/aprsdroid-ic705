@@ -239,7 +239,13 @@ class Ic705RxSession internal constructor(
     override fun stop() {
         if (closed.get()) return
         AppLog.i(LOG_TAG, "session_stop")
-        controlExecutor.execute { dispatch(Ic705RxSessionEngine.Event.Stop) }
+        try {
+            controlExecutor.execute {
+                if (!closed.get()) dispatch(Ic705RxSessionEngine.Event.Stop)
+            }
+        } catch (error: RejectedExecutionException) {
+            if (!closed.get()) throw error
+        }
     }
 
     override val isTransmitting: Boolean

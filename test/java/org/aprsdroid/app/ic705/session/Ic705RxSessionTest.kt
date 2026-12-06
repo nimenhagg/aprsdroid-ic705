@@ -534,6 +534,36 @@ class Ic705RxSessionTest {
     }
 
     @Test
+    fun stopQueuedBeforeCloseCannotReplaceTerminalCompletion() {
+        val executor = DeferredExecuteScheduler()
+        SessionHarness(injectedControlExecutor = executor).use { harness ->
+            harness.advanceToReceiving()
+            assertTrue(harness.session.transmit(testTxPacket()))
+
+            executor.deferNextExecute = true
+            harness.session.stop()
+
+            val firstClose = CountDownLatch(1)
+            val secondClose = CountDownLatch(1)
+            harness.session.close { firstClose.countDown() }
+            harness.session.close { secondClose.countDown() }
+            harness.drain()
+            executor.releaseDeferred()
+            harness.drain()
+
+            assertTrue(harness.factory.channel(CIV).isOpen)
+            assertEquals(1L, firstClose.count)
+            harness.emitCiv(2, 0xfb)
+            harness.emitCiv(3, 0x1c, 0x00, 0x00)
+
+            assertTrue(firstClose.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertTrue(secondClose.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertTrue(harness.factory.awaitAllClosed())
+            assertFalse(harness.session.isTransmitting)
+        }
+    }
+
+    @Test
     fun closeWithoutPttReplyKeepsReleaseUnconfirmed() {
         val harness = SessionHarness()
         val closed = CountDownLatch(1)
@@ -1253,13 +1283,14 @@ class Ic705RxSessionTest {
         private val clock: TestClock? = null,
         config: Ic705RxSessionConfig = testConfig(if (clock == null) quietTiming() else watchdogTiming()),
         onAudioReset: (Ic705AudioReset) -> Unit = {},
+        injectedControlExecutor: ScheduledThreadPoolExecutor? = null,
     ) : AutoCloseable {
         val trace = CopyOnWriteArrayList<String>()
         val factory = FakeChannelFactory(trace::add)
         val issues = CopyOnWriteArrayList<Ic705RxSessionIssue>()
         private val timing = config.timing
         private val scheduler = clock?.let { ManualScheduler(timing, trace::add) }
-        private val controlExecutor = (scheduler ?: ScheduledThreadPoolExecutor(1)).apply {
+        private val controlExecutor = (injectedControlExecutor ?: scheduler ?: ScheduledThreadPoolExecutor(1)).apply {
             removeOnCancelPolicy = true
         }
         private val audioExecutor = ThreadPoolExecutor(
@@ -1589,6 +1620,28 @@ class Ic705RxSessionTest {
     ) : ScheduledFuture<Any?> by future {
         override fun cancel(mayInterruptIfRunning: Boolean): Boolean =
             future.cancel(mayInterruptIfRunning).also { if (it) record("cancel:$delay") }
+    }
+
+    private class DeferredExecuteScheduler : ScheduledThreadPoolExecutor(1) {
+        private val testThread = Thread.currentThread()
+        var deferNextExecute = false
+        private var deferred: Runnable? = null
+
+        override fun execute(command: Runnable) {
+            if (Thread.currentThread() === testThread && deferNextExecute) {
+                deferNextExecute = false
+                check(deferred == null)
+                deferred = command
+            } else {
+                super.execute(command)
+            }
+        }
+
+        fun releaseDeferred() {
+            val command = checkNotNull(deferred)
+            deferred = null
+            super.execute(command)
+        }
     }
 
     /** Park the selected timers and run their original callbacks on the real control thread. */
