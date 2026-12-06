@@ -54,7 +54,8 @@
 | `Ic705SessionStreamWatchdog` | 角色化超时、局部恢复尝试和 TX 后 AUDIO 宽限 |
 | `Ic705SessionChannels` | 当前 UDP 运行时、端点 ID、序列、发送、重传缓存和 ping |
 | `Ic705SessionChannelLifecycle` | CONTROL / CI-V / AUDIO 发现、READY、定时重探测、ping 和 tracked idle |
-| `Ic705RxSession` | reducer 动作、代次校验、协议事件分发、定时器和 TX 准入 |
+| `Ic705SessionDatagrams` | 控制线程上的报文校验、通道活动记录、协议分派和拒收诊断 |
+| `Ic705RxSession` | reducer 动作、socket 代次与关停准入、RX PCM 入队、定时器和 TX 准入 |
 
 - 每个 runtime 持有本代 socket 和重传缓存。发送失败时先删除缓存条目，再允许并发 retransmit 查询。旧 runtime 退役后拒绝新发送。
 - 等待 PTT OFF ACK 或回读时，当前 CI-V 仍可收发。放弃等待的时限与后续 backend 接管限制沿用关停流程。

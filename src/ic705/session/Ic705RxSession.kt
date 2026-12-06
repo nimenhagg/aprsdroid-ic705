@@ -8,14 +8,12 @@ import android.util.Log
 import java.io.Closeable
 import net.ab0oo.aprs.parser.APRSPacket
 import org.aprsdroid.app.backend.encodeIc705AprsPcm
-import org.aprsdroid.app.ic705.protocol.Ic705CivDatagramCodec
 import org.aprsdroid.app.ic705.session.Ic705PttActions
 import org.aprsdroid.app.ic705.session.Ic705PttState
 import org.aprsdroid.app.ic705.session.Ic705PttStateMachine
 import org.aprsdroid.app.ic705.session.Ic705TxAudioPacketizer
 
 import java.io.IOException
-import java.net.InetSocketAddress
 import java.security.SecureRandom
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
@@ -29,8 +27,6 @@ import org.aprsdroid.app.audio.PcmSink
 import org.aprsdroid.app.diagnostic.AppLog
 import org.aprsdroid.app.ic705.protocol.Ic705CivChannelAction
 import org.aprsdroid.app.ic705.protocol.Ic705ControlPacketCodec
-import org.aprsdroid.app.ic705.protocol.Ic705HandshakeCodec
-import org.aprsdroid.app.ic705.protocol.Ic705ProtocolException
 import org.aprsdroid.app.ic705.transport.Ic705ChannelRole
 import org.aprsdroid.app.ic705.transport.Ic705DatagramChannelFactory
 import org.aprsdroid.app.ic705.transport.Ic705DatagramSocketFactory
@@ -169,6 +165,19 @@ class Ic705RxSession internal constructor(
         state = { engineState },
         dispatch = { dispatch(it) },
     )
+
+    private val datagrams = Ic705SessionDatagrams(
+        channelLifecycle = channelLifecycle,
+        controlHandshake = controlHandshake,
+        monotonicMillis = monotonicMillis,
+        onCivFrame = { frame ->
+            pttStateMachine.onCivReceived(frame)
+            safeCallback { callbacks.onCivFrame(frame) }
+        },
+        onRecoverableFailure = { dispatch(Ic705RxSessionEngine.Event.RecoverableFailure(it)) },
+        reportIssue = ::reportIssue,
+    )
+
     private var txStartPending = false
 
     /** Accessed only by the control executor. */
@@ -487,7 +496,7 @@ class Ic705RxSession internal constructor(
         } else {
             submitForGeneration(expectedGeneration, acceptDuringClose = role == Ic705ChannelRole.CIV) {
                 if ((!closingSockets && !closed) || role == Ic705ChannelRole.CIV) {
-                    handleDatagram(runtime, datagram)
+                    datagrams.receive(runtime, datagram)
                 }
             }
         }
@@ -498,82 +507,6 @@ class Ic705RxSession internal constructor(
             reportIssue(Ic705RxSessionIssueCode.SOCKET_IO, role)
             dispatch(Ic705RxSessionEngine.Event.RecoverableFailure("$role socket I/O"))
         }
-    }
-
-    private fun handleDatagram(runtime: Ic705SessionChannels.Runtime, datagram: Ic705ReceivedDatagram) {
-        val role = runtime.role
-        try {
-            if (datagram.data.size == Ic705HandshakeCodec.PING_PACKET_SIZE) {
-                // Real radios use a zero declared-length field for ping packets,
-                // so they must be decoded before the generic envelope validator.
-                runtime.receivePing(datagram.data)
-                runtime.lastReceivedAtMillis.set(monotonicMillis())
-                return
-            }
-            validateIc705CommonEnvelope(datagram.data, runtime.localId)
-            runtime.lastReceivedAtMillis.set(monotonicMillis())
-            when {
-                datagram.data.size == Ic705ControlPacketCodec.PACKET_SIZE -> {
-                    handleControlPacket(runtime, datagram.data, datagram.source)
-                }
-                role == Ic705ChannelRole.CONTROL &&
-                    datagram.data.size in IC705_AUTHENTICATED_PACKET_SIZES -> {
-                    handleControlSessionPacket(datagram.data)
-                }
-                isIc705VariableRetransmit(datagram.data) -> runtime.retransmit(datagram.data)
-                role == Ic705ChannelRole.CIV &&
-                    datagram.data.size > Ic705CivDatagramCodec.HEADER_SIZE &&
-                    (datagram.data[0x10].toInt() and 0xff) == Ic705CivDatagramCodec.CIV_MARKER -> {
-                    handleCivDatagram(runtime, datagram.data)
-                }
-                else -> Unit
-            }
-        } catch (_: IOException) {
-            reportIssue(Ic705RxSessionIssueCode.SOCKET_IO, role)
-            dispatch(Ic705RxSessionEngine.Event.RecoverableFailure("$role socket I/O"))
-        } catch (_: Ic705ProtocolException) {
-            reportIssue(
-                Ic705RxSessionIssueCode.MALFORMED_PACKET,
-                role,
-                ic705PacketDiagnostic(datagram.data, runtime.localId),
-            )
-        } catch (_: IllegalArgumentException) {
-            reportIssue(
-                Ic705RxSessionIssueCode.MALFORMED_PACKET,
-                role,
-                ic705PacketDiagnostic(datagram.data, runtime.localId),
-            )
-        }
-    }
-
-    private fun handleCivDatagram(runtime: Ic705SessionChannels.Runtime, data: ByteArray) {
-        val civPacket = Ic705CivDatagramCodec.decode(data, expectedReceiverId = runtime.localId)
-        pttStateMachine.onCivReceived(civPacket.civFrame)
-        safeCallback { callbacks.onCivFrame(civPacket.civFrame) }
-    }
-
-    private fun handleControlPacket(
-        runtime: Ic705SessionChannels.Runtime,
-        data: ByteArray,
-        source: InetSocketAddress,
-    ) {
-        val packet = Ic705ControlPacketCodec.decode(data, expectedReceiverId = runtime.localId)
-        when (packet.type) {
-            Ic705ControlPacketCodec.TYPE_RETRANSMIT -> runtime.retransmit(data)
-            Ic705ControlPacketCodec.TYPE_ARE_YOU_THERE -> runtime.replyToDiscovery(packet)
-            Ic705ControlPacketCodec.TYPE_I_AM_HERE -> {
-                channelLifecycle.onChannelDiscovered(runtime, packet.senderId, source)
-            }
-            Ic705ControlPacketCodec.TYPE_READY -> channelLifecycle.onChannelReady(runtime)
-            Ic705ControlPacketCodec.TYPE_DISCONNECT -> {
-                dispatch(Ic705RxSessionEngine.Event.RecoverableFailure("radio disconnected"))
-            }
-        }
-    }
-
-    private fun handleControlSessionPacket(data: ByteArray) {
-        val control = udpChannels.getValue(Ic705ChannelRole.CONTROL)
-        controlHandshake.receive(data, control.localId) { control.remoteId = it }
     }
 
     private fun sendLogin() {
