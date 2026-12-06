@@ -34,8 +34,6 @@ import org.aprsdroid.app.diagnostic.AppLog
 import org.aprsdroid.app.ic705.protocol.Ic705AudioPacketCodec
 import org.aprsdroid.app.ic705.protocol.Ic705CivChannelAction
 import org.aprsdroid.app.ic705.protocol.Ic705CivOpenClosePacket
-import org.aprsdroid.app.ic705.protocol.Ic705ConnectionInfoCodec
-import org.aprsdroid.app.ic705.protocol.Ic705ConnectionParameters
 import org.aprsdroid.app.ic705.protocol.Ic705ControlPacket
 import org.aprsdroid.app.ic705.protocol.Ic705ControlPacketCodec
 import org.aprsdroid.app.ic705.protocol.Ic705HandshakeCodec
@@ -205,7 +203,12 @@ class Ic705RxSession internal constructor(
     @Volatile
     private var audioReceiver: Ic705RxAudioReceiver? = null
 
-    private val controlWire = Ic705ControlWireState(wireProfile)
+    private val controlHandshake = Ic705ControlHandshake(
+        config = config,
+        profile = wireProfile,
+        state = { engineState },
+        dispatch = { dispatch(it) },
+    )
     private var discoveredRadioAddress: InetAddress? = null
     @Volatile
     private var firstAudioReported = false
@@ -486,7 +489,7 @@ class Ic705RxSession internal constructor(
         closeSockets(sendProtocolClose = false)
         val currentGeneration = generation
         discoveredRadioAddress = null
-        controlWire.reset(if (wireProfile.randomizeTokenRequest) randomInt() and 0xffff else 0)
+        controlHandshake.reset(if (wireProfile.randomizeTokenRequest) randomInt() and 0xffff else 0)
         synchronized(audioLifecycleLock) {
             val previousSnapshot = channelSnapshot
             channelSnapshot = previousSnapshot.resetChannels()
@@ -581,7 +584,7 @@ class Ic705RxSession internal constructor(
         channelRuntimes.clear()
         streamRecoveries.clear()
         discoveredRadioAddress = null
-        controlWire.reset()
+        controlHandshake.reset()
         firstAudioReported = false
     }
 
@@ -604,19 +607,11 @@ class Ic705RxSession internal constructor(
             }
         }
         val control = channelRuntimes[Ic705ChannelRole.CONTROL]
-        if (control?.remoteId != null && controlWire.radioToken != 0) {
+        if (control?.remoteId != null) {
             runCatching {
-                sendTracked(
-                    Ic705ChannelRole.CONTROL,
-                    Ic705HandshakeCodec.encodeTokenDelete(
-                        sequence = 0,
-                        senderId = control.localId,
-                        receiverId = requireNotNull(control.remoteId),
-                        innerSequence = controlWire.nextInnerSequence(),
-                        tokenRequest = controlWire.tokenRequest,
-                        token = controlWire.radioToken,
-                    ),
-                )
+                controlHandshake.deleteToken(control.localId, requireNotNull(control.remoteId))?.let { packet ->
+                    sendTracked(Ic705ChannelRole.CONTROL, packet)
+                }
             }
         }
         channelRuntimes.values.forEach { runtime ->
@@ -844,129 +839,17 @@ class Ic705RxSession internal constructor(
 
     private fun handleControlSessionPacket(data: ByteArray) {
         val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
-        when (data.size) {
-            Ic705HandshakeCodec.LOGIN_RESPONSE_PACKET_SIZE -> {
-                val response = Ic705HandshakeCodec.decodeLoginResponse(data, control.localId)
-                if (response.isAuthenticated) {
-                    controlWire.updateRadioToken(response.header.token)
-                    dispatch(Ic705RxSessionEngine.Event.LoginAccepted(response.header.token))
-                } else {
-                    dispatch(Ic705RxSessionEngine.Event.LoginRejected("authentication rejected"))
-                }
-            }
-            Ic705HandshakeCodec.TOKEN_PACKET_SIZE -> {
-                val tokenPacket = Ic705HandshakeCodec.decodeTokenPacket(data, control.localId)
-                if (
-                    tokenPacket.header.requestType == Ic705HandshakeCodec.TOKEN_REQUEST_RENEWAL &&
-                    tokenPacket.header.requestReply == Ic705HandshakeCodec.REQUEST_REPLY_RESPONSE
-                ) {
-                    when (tokenPacket.responseCode) {
-                        0 -> Unit
-                        -1 -> {
-                            control.remoteId = tokenPacket.header.senderId
-                            controlWire.updateTokens(tokenPacket.header.tokenRequest, tokenPacket.header.token)
-                            if (engineState.connectionRequestAuthorized) {
-                                // A later -1 invalidates the established authorization.
-                                // Reusing the old reducer facts would leave the UI in
-                                // RECEIVING without reopening potentially new stream ports.
-                                dispatch(
-                                    Ic705RxSessionEngine.Event.RecoverableFailure(
-                                        "token reauthorization required",
-                                    ),
-                                )
-                            } else {
-                                dispatch(Ic705RxSessionEngine.Event.ConnectionRequestAuthorized)
-                            }
-                        }
-                        else -> dispatch(
-                            Ic705RxSessionEngine.Event.RecoverableFailure("token renewal rejected"),
-                        )
-                    }
-                }
-            }
-            Ic705ConnectionInfoCodec.PACKET_SIZE -> {
-                val announcement = Ic705ConnectionInfoCodec.decodeAnnouncement(data, control.localId)
-                if (!announcement.isBusy) {
-                    control.remoteId = announcement.header.senderId
-                    controlWire.acceptAnnouncement(announcement)
-                    // Preserve the fact first so the reducer suppresses a redundant blank 0x90.
-                    dispatch(Ic705RxSessionEngine.Event.ConnectionInfoReceived)
-                    if (!engineState.connectionRequestAuthorized) {
-                        dispatch(Ic705RxSessionEngine.Event.ConnectionRequestAuthorized)
-                    }
-                } else if (
-                    engineState.connectionInfoSent &&
-                    announcement.busyClientName == config.clientName
-                ) {
-                    // kappanhang treats the post-request busy 0x90 for its own client as
-                    // the positive "serial and audio request success" signal. wfview
-                    // independently uses the client-name field to distinguish our claim
-                    // from another owner's busy announcement. Default radio data ports
-                    // are adjacent to the configured control port.
-                    defaultStreamEndpoints()?.let { endpoints ->
-                        dispatch(Ic705RxSessionEngine.Event.StatusEndpointsReceived(endpoints))
-                    }
-                }
-            }
-            Ic705HandshakeCodec.STATUS_PACKET_SIZE -> {
-                val status = Ic705HandshakeCodec.decodeStatusPacket(data, control.localId)
-                if (
-                    status.isAuthenticated &&
-                    status.isConnected &&
-                    status.civPort != 0 &&
-                    status.audioPort != 0
-                ) {
-                    dispatch(
-                        Ic705RxSessionEngine.Event.StatusEndpointsReceived(
-                            Ic705RxSessionEngine.StreamEndpoints(status.civPort, status.audioPort),
-                        ),
-                    )
-                } else {
-                    dispatch(
-                        Ic705RxSessionEngine.Event.StatusNotReady(
-                            errorCode = status.errorCode,
-                            disconnectFlag = status.disconnectFlag,
-                        ),
-                    )
-                }
-            }
-            else -> if (isIc705VariableRetransmit(data)) handleRetransmit(control, data)
-        }
+        controlHandshake.receive(data, control.localId) { control.remoteId = it }
     }
 
     private fun sendLogin() {
         val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
-        val loginInnerSequence = controlWire.loginInnerSequence()
-        sendTracked(
-            control.role,
-            Ic705HandshakeCodec.encodeLoginRequest(
-                sequence = 0,
-                senderId = control.localId,
-                receiverId = requireNotNull(control.remoteId),
-                innerSequence = loginInnerSequence,
-                tokenRequest = controlWire.tokenRequest,
-                token = controlWire.radioToken,
-                username = config.username,
-                password = config.passwordValue(),
-                clientName = config.clientName,
-            ),
-        )
+        sendTracked(control.role, controlHandshake.login(control.localId, control.remoteId))
     }
 
     private fun sendTokenConfirmation(token: Int) {
         val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
-        controlWire.updateRadioToken(token)
-        sendTracked(
-            control.role,
-            Ic705HandshakeCodec.encodeTokenConfirm(
-                sequence = 0,
-                senderId = control.localId,
-                receiverId = requireNotNull(control.remoteId),
-                innerSequence = controlWire.nextInnerSequence(),
-                tokenRequest = controlWire.tokenRequest,
-                token = controlWire.radioToken,
-            ),
-        )
+        sendTracked(control.role, controlHandshake.confirmToken(control.localId, control.remoteId, token))
         startFixedTask(
             key = TASK_TOKEN_RENEWAL,
             initialDelayMillis = config.timing.tokenRenewalMillis,
@@ -979,43 +862,18 @@ class Ic705RxSession internal constructor(
     private fun sendTokenRenewal() {
         val control = channelRuntimes[Ic705ChannelRole.CONTROL] ?: return
         val remoteId = control.remoteId ?: return
-        sendTracked(
-            control.role,
-            Ic705HandshakeCodec.encodeTokenRenewal(
-                sequence = 0,
-                senderId = control.localId,
-                receiverId = remoteId,
-                innerSequence = controlWire.nextInnerSequence(),
-                tokenRequest = controlWire.tokenRequest,
-                token = controlWire.radioToken,
-            ),
-        )
+        sendTracked(control.role, controlHandshake.renewToken(control.localId, remoteId))
     }
 
     private fun sendConnectionInfo() {
         val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
-        val announcement = requireNotNull(controlWire.connectionAnnouncement)
         sendTracked(
             control.role,
-            Ic705ConnectionInfoCodec.encodeParameters(
-                Ic705ConnectionParameters(
-                    sequence = 0,
-                    senderId = control.localId,
-                    receiverId = requireNotNull(control.remoteId),
-                    innerSequence = controlWire.nextInnerSequence(),
-                    tokenRequest = controlWire.tokenRequest,
-                    token = controlWire.radioToken,
-                    radioIdentityBlock = announcement.radioIdentityBlock,
-                    radioName = announcement.radioName,
-                    username = config.username,
-                    localCivPort = channels[Ic705ChannelRole.CIV]?.localPort ?: (config.controlPort + 1),
-                    localAudioPort = channels[Ic705ChannelRole.AUDIO]?.localPort ?: (config.controlPort + 2),
-                    receiveEnabled = true,
-                    // The IC-705 expects the full-duplex LPCM capability bit during LAN
-                    // negotiation even for a receive-only client. This only advertises
-                    // wire compatibility; this RX session exposes no TX audio or PTT API.
-                    transmitEnabled = true,
-                ),
+            controlHandshake.connectionInfo(
+                control.localId,
+                control.remoteId,
+                channels[Ic705ChannelRole.CIV]?.localPort,
+                channels[Ic705ChannelRole.AUDIO]?.localPort,
             ),
         )
     }
@@ -1032,14 +890,6 @@ class Ic705RxSession internal constructor(
         )
         startDiscovery(Ic705ChannelRole.CIV)
         startDiscovery(Ic705ChannelRole.AUDIO)
-    }
-
-    private fun defaultStreamEndpoints(): Ic705RxSessionEngine.StreamEndpoints? {
-        if (config.controlPort > 0xffff - 2) return null
-        return Ic705RxSessionEngine.StreamEndpoints(
-            civPort = config.controlPort + 1,
-            audioPort = config.controlPort + 2,
-        )
     }
 
     private fun startDiscovery(role: Ic705ChannelRole) {
