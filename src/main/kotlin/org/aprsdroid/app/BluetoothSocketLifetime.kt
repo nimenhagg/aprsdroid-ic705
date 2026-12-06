@@ -2,14 +2,18 @@ package org.aprsdroid.app
 
 import java.io.Closeable
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Owns both the listening socket and the socket returned by accept, including during cancellation. */
 internal class BluetoothSocketLifetime(private val onCloseFailure: (IOException) -> Unit) {
     private val openSockets = mutableSetOf<Closeable>()
+    private val cancelled = CountDownLatch(1)
 
-    @Volatile
-    var isCancelled = false
-        private set
+    val isCancelled: Boolean get() = cancelled.count == 0L
+
+    fun awaitReconnect(delayMillis: Long): Boolean =
+        !cancelled.await(delayMillis, TimeUnit.MILLISECONDS)
 
     fun <T : Closeable> track(socket: T): T {
         synchronized(this) {
@@ -28,7 +32,7 @@ internal class BluetoothSocketLifetime(private val onCloseFailure: (IOException)
 
     fun cancel() {
         val sockets = synchronized(this) {
-            isCancelled = true
+            cancelled.countDown()
             openSockets.toList().also { openSockets.clear() }
         }
         sockets.forEach(::close)

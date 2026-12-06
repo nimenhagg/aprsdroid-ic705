@@ -3,8 +3,11 @@ package org.aprsdroid.app
 import java.io.Closeable
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,6 +58,32 @@ class BluetoothSocketLifetimeTest {
         assertEquals(0, newSocket.closeCount)
         nextWorker.cancel()
         assertEquals(1, newSocket.closeCount)
+    }
+
+    @Test
+    fun stopWakesPendingReconnectWithoutAllowingAnotherConnection() {
+        val sockets = BluetoothSocketLifetime { throw AssertionError(it) }
+        val reconnecting = CountDownLatch(1)
+        val retryAllowed = FutureTask {
+            reconnecting.countDown()
+            sockets.awaitReconnect(30_000)
+        }
+        val worker = Thread(retryAllowed).apply { isDaemon = true }
+        assertTrue(sockets.awaitReconnect(0))
+        worker.start()
+        try {
+            assertTrue(reconnecting.await(2, TimeUnit.SECONDS))
+            assertThrows(TimeoutException::class.java) {
+                retryAllowed.get(100, TimeUnit.MILLISECONDS)
+            }
+
+            sockets.cancel()
+
+            assertFalse(retryAllowed.get(2, TimeUnit.SECONDS))
+            assertFalse(sockets.awaitReconnect(0))
+        } finally {
+            sockets.cancel()
+        }
     }
 
     private fun assertCancellationUnblocks(block: (BluetoothSocketLifetime, BlockingSocket) -> Unit) {

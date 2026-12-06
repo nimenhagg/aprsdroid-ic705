@@ -134,7 +134,7 @@ class BluetoothTnc(
                 while (!sockets.isCancelled) {
                     if (reconnect) {
                         log(R.string.bt_reconnecting)
-                        sleep(RECONNECT_DELAY_MS)
+                        if (!sockets.awaitReconnect(RECONNECT_DELAY_MS)) return
                     }
                     if (sockets.isCancelled) return
 
