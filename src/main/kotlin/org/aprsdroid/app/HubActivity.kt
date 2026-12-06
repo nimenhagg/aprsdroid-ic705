@@ -12,8 +12,6 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.setContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,8 +39,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import org.aprsdroid.app.data.repository.LogRepository
@@ -51,6 +48,7 @@ import org.aprsdroid.app.data.repository.StationRepository
 import org.aprsdroid.app.ui.component.MarkdownText
 import org.aprsdroid.app.ui.component.PasscodeDialogCompose
 import org.aprsdroid.app.ui.component.StationBottomSheetHelper
+import org.aprsdroid.app.ui.navigation.HubNavGraph
 import org.aprsdroid.app.ui.navigation.MainNavigationBar
 import org.aprsdroid.app.ui.navigation.MainRoutes
 import org.aprsdroid.app.ui.navigation.navigateTopLevel
@@ -146,309 +144,300 @@ class HubActivity : ComposeHostActivity() {
             }
         }
 
-        setContent {
-            AprsTheme {
-                val hubState = viewModel.uiState.collectAsStateWithLifecycle().value
-                val conversationsState = conversationsViewModel.uiState.collectAsStateWithLifecycle().value
-                val logState = logViewModel.uiState.collectAsStateWithLifecycle().value
-                val mapState = mapViewModel.uiState.collectAsStateWithLifecycle().value
-                val embeddedMapState = remember {
-                    MapModes.initialize(this@HubActivity)
-                    mutableStateOf(
-                        EmbeddedMapUiState(
-                            mapModes = MapModes.all_mapmodes.filter { it.isAvailable(this@HubActivity) },
-                            currentMode = MapModes.defaultMapMode(this@HubActivity, prefs),
-                            latitude = prefs.prefs.getFloat("map_lat", 0f),
-                            longitude = prefs.prefs.getFloat("map_lon", 0f),
-                            zoom = prefs.prefs.getFloat("map_zoom", 12f),
-                            customTileUrl = prefs.getString("map_custom_url", OnlineTileSources.AMAP_TILE_URL),
-                            customTileSubdomains = prefs.getString("map_custom_subdomains", OnlineTileSources.AMAP_SUBDOMAINS),
-                        )
-                    )
-                }
-                val navController = rememberNavController()
-                val currentBackStackEntry by navController.currentBackStackEntryAsState()
-                val selectedRoute = currentBackStackEntry?.destination?.route
-                val requestedStartDestination = pendingStartDestination.value
+        setContent { AprsTheme { HubContent() } }
+        refreshTopLevelState()
+    }
 
-                LaunchedEffect(selectedRoute) {
-                    activeRoute = selectedRoute ?: MainRoutes.STATIONS
-                    mapViewModel.setVisible(activeRoute == MainRoutes.MAP)
-                    refreshVisibleState()
-                }
+    @Composable
+    private fun HubContent() {
+        val hubState = viewModel.uiState.collectAsStateWithLifecycle().value
+        val conversationsState = conversationsViewModel.uiState.collectAsStateWithLifecycle().value
+        val logState = logViewModel.uiState.collectAsStateWithLifecycle().value
+        val mapState = mapViewModel.uiState.collectAsStateWithLifecycle().value
+        val embeddedMapState = remember {
+            MapModes.initialize(this@HubActivity)
+            mutableStateOf(
+                EmbeddedMapUiState(
+                    mapModes = MapModes.all_mapmodes.filter { it.isAvailable(this@HubActivity) },
+                    currentMode = MapModes.defaultMapMode(this@HubActivity, prefs),
+                    latitude = prefs.prefs.getFloat("map_lat", 0f),
+                    longitude = prefs.prefs.getFloat("map_lon", 0f),
+                    zoom = prefs.prefs.getFloat("map_zoom", 12f),
+                    customTileUrl = prefs.getString("map_custom_url", OnlineTileSources.AMAP_TILE_URL),
+                    customTileSubdomains = prefs.getString("map_custom_subdomains", OnlineTileSources.AMAP_SUBDOMAINS),
+                )
+            )
+        }
+        val navController = rememberNavController()
+        val currentBackStackEntry by navController.currentBackStackEntryAsState()
+        val selectedRoute = currentBackStackEntry?.destination?.route
+        val requestedStartDestination = pendingStartDestination.value
 
-                LaunchedEffect(requestedStartDestination) {
-                    if (requestedStartDestination != null && requestedStartDestination != MainRoutes.STATIONS) {
-                        navController.navigateTopLevel(requestedStartDestination)
-                    }
-                    pendingStartDestination.value = null
-                }
+        LaunchedEffect(selectedRoute) {
+            activeRoute = selectedRoute ?: MainRoutes.STATIONS
+            mapViewModel.setVisible(activeRoute == MainRoutes.MAP)
+            refreshVisibleState()
+        }
 
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = MainRoutes.STATIONS,
-                            // Bottom-navigation roots are peers, not a hierarchy. Let the
-                            // NavigationBar selection indicator carry the motion instead of
-                            // translating/fading an entire heavy screen (MapView/LazyColumn).
-                            enterTransition = { EnterTransition.None },
-                            exitTransition = { ExitTransition.None },
-                            popEnterTransition = { EnterTransition.None },
-                            popExitTransition = { ExitTransition.None }
-                        ) {
-                            composable(MainRoutes.STATIONS) {
-                                HubStationScreen(
-                                    myCall = hubState.myCall.ifEmpty { prefs.getCallSsid() },
-                                    isRunning = hubState.isRunning,
-                                    serviceStatus = hubState.serviceStatus,
-                                    stations = hubState.stations,
-                                    searchQuery = hubState.searchQuery,
-                                    isSearching = hubState.isSearching,
-                                    onSearchQueryChanged = viewModel::setSearchQuery,
-                                    myLat = hubState.myLat,
-                                    myLon = hubState.myLon,
-                                    onSendPosition = {
-                                        if (startAprsServiceWithPermissions(AprsService.SERVICE_ONCE)) {
-                                            viewModel.updateServiceState()
-                                            logViewModel.updateServiceState()
-                                        }
-                                    },
-                                    onToggleTracking = { toggleTracking() },
-                                    onStationClick = { item ->
-                                        if (prefs.getStationTapAction() == "details") {
-                                            openDetails(item.call)
-                                        } else {
-                                            openMessaging(item.call)
-                                        }
-                                    },
-                                    onStationLongClick = { item ->
-                                        if (prefs.getStationTapAction() == "details") {
-                                            openMessaging(item.call)
-                                        } else {
-                                            openDetails(item.call)
-                                        }
-                                    },
-                                    onOpenMap = { navController.navigateTopLevel(MainRoutes.MAP) },
-                                    onOpenLogs = { navController.navigateTopLevel(MainRoutes.PACKETS) },
-                                    onOpenMessages = { navController.navigateTopLevel(MainRoutes.MESSAGES) },
-                                    onOpenSettings = { startActivity(Intent(this@HubActivity, PrefsAct::class.java)) },
-                                    onClearLogs = {
-                                        StorageCleaner(this@HubActivity, storage) { refreshTopLevelState() }.execute()
-                                    }
-                                )
+        LaunchedEffect(requestedStartDestination) {
+            if (requestedStartDestination != null && requestedStartDestination != MainRoutes.STATIONS) {
+                navController.navigateTopLevel(requestedStartDestination)
+            }
+            pendingStartDestination.value = null
+        }
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f)) {
+                HubNavGraph(
+                    navController = navController,
+                    stations = {
+                        HubStationScreen(
+                            myCall = hubState.myCall.ifEmpty { prefs.getCallSsid() },
+                            isRunning = hubState.isRunning,
+                            serviceStatus = hubState.serviceStatus,
+                            stations = hubState.stations,
+                            searchQuery = hubState.searchQuery,
+                            isSearching = hubState.isSearching,
+                            onSearchQueryChanged = viewModel::setSearchQuery,
+                            myLat = hubState.myLat,
+                            myLon = hubState.myLon,
+                            onSendPosition = {
+                                if (startAprsServiceWithPermissions(AprsService.SERVICE_ONCE)) {
+                                    viewModel.updateServiceState()
+                                    logViewModel.updateServiceState()
+                                }
+                            },
+                            onToggleTracking = { toggleTracking() },
+                            onStationClick = { item ->
+                                if (prefs.getStationTapAction() == "details") {
+                                    openDetails(item.call)
+                                } else {
+                                    openMessaging(item.call)
+                                }
+                            },
+                            onStationLongClick = { item ->
+                                if (prefs.getStationTapAction() == "details") {
+                                    openMessaging(item.call)
+                                } else {
+                                    openDetails(item.call)
+                                }
+                            },
+                            onOpenMap = { navController.navigateTopLevel(MainRoutes.MAP) },
+                            onOpenLogs = { navController.navigateTopLevel(MainRoutes.PACKETS) },
+                            onOpenMessages = { navController.navigateTopLevel(MainRoutes.MESSAGES) },
+                            onOpenSettings = { startActivity(Intent(this@HubActivity, PrefsAct::class.java)) },
+                            onClearLogs = {
+                                StorageCleaner(this@HubActivity, storage) { refreshTopLevelState() }.execute()
                             }
+                        )
+                    },
 
-                            composable(MainRoutes.MAP) {
-                                EmbeddedMapScreen(
-                                    state = embeddedMapState.value,
-                                    onIntent = { intent ->
-                                        when (intent) {
-                                            is EmbeddedMapIntent.SelectMapMode -> {
-                                                MapModes.setDefault(prefs, intent.mode.tag)
-                                                embeddedMapState.value = embeddedMapState.value.copy(currentMode = intent.mode)
-                                            }
-                                            is EmbeddedMapIntent.ToggleShowObjects -> {
-                                                prefs.setBoolean("show_objects", intent.enabled)
-                                                mapViewModel.refresh(intent.enabled)
-                                            }
-                                            is EmbeddedMapIntent.SaveMapPosition -> {
-                                                prefs.prefs.edit {
-                                                    putFloat("map_lat", intent.latitude.toFloat())
-                                                    putFloat("map_lon", intent.longitude.toFloat())
-                                                    putFloat("map_zoom", intent.zoom)
-                                                }
-                                                embeddedMapState.value = embeddedMapState.value.copy(
-                                                    latitude = intent.latitude.toFloat(),
-                                                    longitude = intent.longitude.toFloat(),
-                                                    zoom = intent.zoom,
-                                                )
-                                            }
+                    map = {
+                        EmbeddedMapScreen(
+                            state = embeddedMapState.value,
+                            onIntent = { intent ->
+                                when (intent) {
+                                    is EmbeddedMapIntent.SelectMapMode -> {
+                                        MapModes.setDefault(prefs, intent.mode.tag)
+                                        embeddedMapState.value = embeddedMapState.value.copy(currentMode = intent.mode)
+                                    }
+                                    is EmbeddedMapIntent.ToggleShowObjects -> {
+                                        prefs.setBoolean("show_objects", intent.enabled)
+                                        mapViewModel.refresh(intent.enabled)
+                                    }
+                                    is EmbeddedMapIntent.SaveMapPosition -> {
+                                        prefs.prefs.edit {
+                                            putFloat("map_lat", intent.latitude.toFloat())
+                                            putFloat("map_lon", intent.longitude.toFloat())
+                                            putFloat("map_zoom", intent.zoom)
                                         }
-                                    },
-                                    stations = mapState.stations,
-                                    dataLoading = mapState.isLoading,
-                                    showObjects = mapState.showObjects,
-                                    myLat = hubState.myLat,
-                                    myLon = hubState.myLon,
-                                    currentLocation = mapCurrentLocation.value,
-                                    onStationClick = { call ->
-                                        showMapStation(call) { target -> openMessaging(target) }
-                                    },
-                                    onBack = { navController.navigateTopLevel(MainRoutes.STATIONS) },
-                                    onOpenPackets = { navController.navigateTopLevel(MainRoutes.PACKETS) },
-                                    onOpenSettings = {
-                                        startActivity(Intent(this@HubActivity, PrefsAct::class.java))
-                                    },
-                                    onClearLogs = {
-                                        onStartLoading()
-                                        StorageCleaner(this@HubActivity, storage) {
-                                            onStopLoading()
-                                            refreshTopLevelState()
-                                        }.execute()
-                                    },
-                                    onRequestCurrentLocation = { requestMapCurrentLocation() },
-                                    onOpenGithub = {
-                                        startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/nimenhagg/aprsdroid-ic705".toUri()))
-                                    },
-                                    onOpenOsmAttribution = {
-                                        UrlOpener.open(this@HubActivity, getString(R.string.map_osm_copyright_url))
-                                    },
-                                    onOpenOfflineMaps = { area ->
-                                        startActivity(
-                                            Intent(this@HubActivity, MapOfflineActivity::class.java).apply {
-                                                putExtra(MapOfflineActivity.EXTRA_WEST, area.west)
-                                                putExtra(MapOfflineActivity.EXTRA_SOUTH, area.south)
-                                                putExtra(MapOfflineActivity.EXTRA_EAST, area.east)
-                                                putExtra(MapOfflineActivity.EXTRA_NORTH, area.north)
-                                                putExtra(MapOfflineActivity.EXTRA_MIN_ZOOM, area.minZoom)
-                                                putExtra(MapOfflineActivity.EXTRA_MAX_ZOOM, area.maxZoom)
-                                                putExtra(MapOfflineActivity.EXTRA_TILE_URLS, area.tileUrls.toTypedArray())
-                                                putExtra(MapOfflineActivity.EXTRA_SOURCE_MAX_ZOOM, area.sourceMaxZoom)
-                                                putExtra(MapOfflineActivity.EXTRA_NAME, area.name)
-                                            }
+                                        embeddedMapState.value = embeddedMapState.value.copy(
+                                            latitude = intent.latitude.toFloat(),
+                                            longitude = intent.longitude.toFloat(),
+                                            zoom = intent.zoom,
                                         )
                                     }
-                                )
-                            }
-
-                            composable(MainRoutes.MESSAGES) {
-                                ConversationsScreen(
-                                    conversations = conversationsState.conversations,
-                                    embeddedTopLevel = true,
-                                    onBack = { navController.navigateTopLevel(MainRoutes.STATIONS) },
-                                    onOpenConversation = { call -> openMessaging(call) },
-                                    onDeleteConversation = { call ->
-                                        conversationsViewModel.deleteConversation(call)
-                                        Toast.makeText(this@HubActivity, R.string.messages_cleared, Toast.LENGTH_SHORT).show()
-                                    },
-                                    onClearAllConversations = {
-                                        conversationsViewModel.deleteAllConversations()
-                                        Toast.makeText(this@HubActivity, R.string.messages_cleared, Toast.LENGTH_SHORT).show()
-                                    },
-                                    onStartNewConversation = { call -> openMessaging(call) }
-                                )
-                            }
-
-                            composable(MainRoutes.PACKETS) {
-                                LogScreen(
-                                    items = logState.items,
-                                    isRunning = logState.isRunning,
-                                    embeddedTopLevel = true,
-                                    onBack = { navController.navigateTopLevel(MainRoutes.STATIONS) },
-                                    onOpenHub = { navController.navigateTopLevel(MainRoutes.STATIONS) },
-                                    onOpenMap = { navController.navigateTopLevel(MainRoutes.MAP) },
-                                    onOpenSettings = { startActivity(Intent(this@HubActivity, PrefsAct::class.java)) },
-                                    onSendPosition = {
-                                        if (startAprsServiceWithPermissions(AprsService.SERVICE_ONCE)) {
-                                            viewModel.updateServiceState()
-                                            logViewModel.updateServiceState()
-                                        }
-                                    },
-                                    onToggleTracking = { toggleTracking() },
-                                    onItemClick = { item ->
-                                        if (item.type == StorageDatabase.Companion.Post.TYPE_POST || item.type == StorageDatabase.Companion.Post.TYPE_INCMG) {
-                                            val call = item.message.split(">")[0]
-                                            if (call.isNotBlank()) openDetails(call)
-                                        }
-                                    },
-                                    onExportLogs = {
-                                        onStartLoading()
-                                        LogExporter(this@HubActivity, storage, null) {
-                                            onStopLoading()
-                                            logViewModel.refresh()
-                                        }.execute()
-                                    },
-                                    onClearLogs = {
-                                        onStartLoading()
-                                        StorageCleaner(this@HubActivity, storage) {
-                                            onStopLoading()
-                                            refreshTopLevelState()
-                                        }.execute()
+                                }
+                            },
+                            stations = mapState.stations,
+                            dataLoading = mapState.isLoading,
+                            showObjects = mapState.showObjects,
+                            myLat = hubState.myLat,
+                            myLon = hubState.myLon,
+                            currentLocation = mapCurrentLocation.value,
+                            onStationClick = { call ->
+                                showMapStation(call) { target -> openMessaging(target) }
+                            },
+                            onBack = { navController.navigateTopLevel(MainRoutes.STATIONS) },
+                            onOpenPackets = { navController.navigateTopLevel(MainRoutes.PACKETS) },
+                            onOpenSettings = {
+                                startActivity(Intent(this@HubActivity, PrefsAct::class.java))
+                            },
+                            onClearLogs = {
+                                onStartLoading()
+                                StorageCleaner(this@HubActivity, storage) {
+                                    onStopLoading()
+                                    refreshTopLevelState()
+                                }.execute()
+                            },
+                            onRequestCurrentLocation = { requestMapCurrentLocation() },
+                            onOpenGithub = {
+                                startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/nimenhagg/aprsdroid-ic705".toUri()))
+                            },
+                            onOpenOsmAttribution = {
+                                UrlOpener.open(this@HubActivity, getString(R.string.map_osm_copyright_url))
+                            },
+                            onOpenOfflineMaps = { area ->
+                                startActivity(
+                                    Intent(this@HubActivity, MapOfflineActivity::class.java).apply {
+                                        putExtra(MapOfflineActivity.EXTRA_WEST, area.west)
+                                        putExtra(MapOfflineActivity.EXTRA_SOUTH, area.south)
+                                        putExtra(MapOfflineActivity.EXTRA_EAST, area.east)
+                                        putExtra(MapOfflineActivity.EXTRA_NORTH, area.north)
+                                        putExtra(MapOfflineActivity.EXTRA_MIN_ZOOM, area.minZoom)
+                                        putExtra(MapOfflineActivity.EXTRA_MAX_ZOOM, area.maxZoom)
+                                        putExtra(MapOfflineActivity.EXTRA_TILE_URLS, area.tileUrls.toTypedArray())
+                                        putExtra(MapOfflineActivity.EXTRA_SOURCE_MAX_ZOOM, area.sourceMaxZoom)
+                                        putExtra(MapOfflineActivity.EXTRA_NAME, area.name)
                                     }
                                 )
                             }
-                        }
-                    }
-
-                    if (MainRoutes.isTopLevel(selectedRoute)) {
-                        MainNavigationBar(
-                            selectedRoute = selectedRoute,
-                            onDestinationSelected = { route -> navController.navigateTopLevel(route) }
                         )
-                    }
-                }
+                    },
 
-                updateAvailableState.value?.let { update ->
-                    AlertDialog(
-                        onDismissRequest = { updateAvailableState.value = null },
-                        title = {
-                            Text(stringResource(R.string.update_available_title, update.latest))
-                        },
-                        text = {
-                            Column(
-                                modifier = Modifier
-                                    .heightIn(max = 400.dp)
-                                    .verticalScroll(rememberScrollState()),
-                            ) {
-                                Text(
-                                    stringResource(
-                                        R.string.update_available_message,
-                                        update.current,
-                                        update.deviceArchitecture,
-                                        "",
-                                    ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                MarkdownText(
-                                    markdown = update.releaseNotes,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    updateAvailableState.value = null
-                                    UrlOpener.open(this@HubActivity, update.releaseUrl)
-                                },
-                            ) {
-                                Text(stringResource(R.string.update_open_release))
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { updateAvailableState.value = null }) {
-                                Text(stringResource(android.R.string.cancel))
-                            }
-                        },
-                    )
-                }
+                    messages = {
+                        ConversationsScreen(
+                            conversations = conversationsState.conversations,
+                            embeddedTopLevel = true,
+                            onBack = { navController.navigateTopLevel(MainRoutes.STATIONS) },
+                            onOpenConversation = { call -> openMessaging(call) },
+                            onDeleteConversation = { call ->
+                                conversationsViewModel.deleteConversation(call)
+                                Toast.makeText(this@HubActivity, R.string.messages_cleared, Toast.LENGTH_SHORT).show()
+                            },
+                            onClearAllConversations = {
+                                conversationsViewModel.deleteAllConversations()
+                                Toast.makeText(this@HubActivity, R.string.messages_cleared, Toast.LENGTH_SHORT).show()
+                            },
+                            onStartNewConversation = { call -> openMessaging(call) }
+                        )
+                    },
 
-                if (firstRunDialogVisible.value) {
-                    PasscodeDialogCompose(
-                        initialCallsign = prefs.getCallsign(),
-                        initialPasscode = prefs.getString("passcode", ""),
-                        firstRun = true,
-                        onDismiss = {
-                            firstRunDialogVisible.value = false
-                            if (prefs.getCallsign().isEmpty()) finish()
-                        },
-                        onSave = { call, pass ->
-                            prefs.prefs.edit {
-                                putString("callsign", call)
-                                putString("passcode", pass)
-                                putBoolean("firstrun", false)
+                    packets = {
+                        LogScreen(
+                            items = logState.items,
+                            isRunning = logState.isRunning,
+                            embeddedTopLevel = true,
+                            onBack = { navController.navigateTopLevel(MainRoutes.STATIONS) },
+                            onOpenHub = { navController.navigateTopLevel(MainRoutes.STATIONS) },
+                            onOpenMap = { navController.navigateTopLevel(MainRoutes.MAP) },
+                            onOpenSettings = { startActivity(Intent(this@HubActivity, PrefsAct::class.java)) },
+                            onSendPosition = {
+                                if (startAprsServiceWithPermissions(AprsService.SERVICE_ONCE)) {
+                                    viewModel.updateServiceState()
+                                    logViewModel.updateServiceState()
+                                }
+                            },
+                            onToggleTracking = { toggleTracking() },
+                            onItemClick = { item ->
+                                if (item.type == StorageDatabase.Companion.Post.TYPE_POST || item.type == StorageDatabase.Companion.Post.TYPE_INCMG) {
+                                    val call = item.message.split(">")[0]
+                                    if (call.isNotBlank()) openDetails(call)
+                                }
+                            },
+                            onExportLogs = {
+                                onStartLoading()
+                                LogExporter(this@HubActivity, storage, null) {
+                                    onStopLoading()
+                                    logViewModel.refresh()
+                                }.execute()
+                            },
+                            onClearLogs = {
+                                onStartLoading()
+                                StorageCleaner(this@HubActivity, storage) {
+                                    onStopLoading()
+                                    refreshTopLevelState()
+                                }.execute()
                             }
-                            firstRunDialogVisible.value = false
-                            refreshTopLevelState()
-                        },
-                    )
-                }
+                        )
+                    },
+                )
+            }
+
+            if (MainRoutes.isTopLevel(selectedRoute)) {
+                MainNavigationBar(
+                    selectedRoute = selectedRoute,
+                    onDestinationSelected = { route -> navController.navigateTopLevel(route) }
+                )
             }
         }
 
-        refreshTopLevelState()
+        updateAvailableState.value?.let { update ->
+            AlertDialog(
+                onDismissRequest = { updateAvailableState.value = null },
+                title = {
+                    Text(stringResource(R.string.update_available_title, update.latest))
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 400.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.update_available_message,
+                                update.current,
+                                update.deviceArchitecture,
+                                "",
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        MarkdownText(
+                            markdown = update.releaseNotes,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            updateAvailableState.value = null
+                            UrlOpener.open(this@HubActivity, update.releaseUrl)
+                        },
+                    ) {
+                        Text(stringResource(R.string.update_open_release))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { updateAvailableState.value = null }) {
+                        Text(stringResource(android.R.string.cancel))
+                    }
+                },
+            )
+        }
+
+        if (firstRunDialogVisible.value) {
+            PasscodeDialogCompose(
+                initialCallsign = prefs.getCallsign(),
+                initialPasscode = prefs.getString("passcode", ""),
+                firstRun = true,
+                onDismiss = {
+                    firstRunDialogVisible.value = false
+                    if (prefs.getCallsign().isEmpty()) finish()
+                },
+                onSave = { call, pass ->
+                    prefs.prefs.edit {
+                        putString("callsign", call)
+                        putString("passcode", pass)
+                        putBoolean("firstrun", false)
+                    }
+                    firstRunDialogVisible.value = false
+                    refreshTopLevelState()
+                },
+            )
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
