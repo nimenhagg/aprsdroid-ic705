@@ -122,12 +122,6 @@ class Ic705RxSession internal constructor(
             }
     }
 
-    private data class StreamRecoveryState(
-        val attempt: Int,
-        val baselineRxMillis: Long,
-        val deadlineMillis: Long,
-    )
-
     private val audioLifecycleLock = Any()
     private val pttStartLock = Any()
     private val channels: MutableMap<Ic705ChannelRole, Ic705DatagramChannel> =
@@ -135,14 +129,22 @@ class Ic705RxSession internal constructor(
     private val channelRuntimes: MutableMap<Ic705ChannelRole, ChannelRuntime> =
         java.util.Collections.synchronizedMap(EnumMap<Ic705ChannelRole, ChannelRuntime>(Ic705ChannelRole::class.java))
     private val scheduledTasks = Ic705SessionTaskRegistry()
-    private val streamRecoveries =
-        EnumMap<Ic705ChannelRole, StreamRecoveryState>(Ic705ChannelRole::class.java)
-
     @Volatile
     private var channelSnapshot = Ic705ChannelSnapshot()
 
-    @Volatile
-    private var audioWatchdogGraceUntilMillis = 0L
+    private val streamWatchdog = Ic705SessionStreamWatchdog(
+        timing = config.timing,
+        monotonicMillis = monotonicMillis,
+        lastReceiveClock = { role ->
+            channelRuntimes[role]?.takeIf { it.remoteId != null }?.lastReceivedAtMillis
+        },
+        context = { "phase=${engineState.phase} generation=$generation" },
+        pauseStream = ::pauseStreamForRecovery,
+        rediscoverStream = ::startDiscoveryProbes,
+        resumeStream = ::resumeRecoveredStream,
+        reportRecovery = { event -> safeCallback { callbacks.onStreamRecovery(event) } },
+        escalate = { role -> dispatch(Ic705RxSessionEngine.Event.RecoverableFailure("$role timeout")) },
+    )
 
     private val pttStateMachine: Ic705PttStateMachine = Ic705PttStateMachine(
         actions = object : Ic705PttActions {
@@ -173,10 +175,7 @@ class Ic705RxSession internal constructor(
             }
 
             override fun onStateChanged(state: Ic705PttState) {
-                if (state == Ic705PttState.RX_IDLE) {
-                    audioWatchdogGraceUntilMillis =
-                        monotonicMillis() + config.timing.audioPostTxGraceMillis
-                }
+                if (state == Ic705PttState.RX_IDLE) streamWatchdog.onPttIdle()
             }
         },
         radioAddress = config.radioCivAddress,
@@ -489,7 +488,7 @@ class Ic705RxSession internal constructor(
             initialDelayMillis = config.timing.watchdogPeriodMillis,
             periodMillis = config.timing.watchdogPeriodMillis,
             expectedGeneration = currentGeneration,
-            block = ::checkWatchdog,
+            block = { streamWatchdog.tick(pttStateMachine) },
         )
         dispatch(Ic705RxSessionEngine.Event.SocketsOpened)
     }
@@ -523,7 +522,7 @@ class Ic705RxSession internal constructor(
         channels.values.forEach { channel -> runCatching(channel::close) }
         channels.clear()
         channelRuntimes.clear()
-        streamRecoveries.clear()
+        streamWatchdog.clearRecoveries()
         discoveredRadioAddress = null
         controlHandshake.reset()
         receiveAudio.resetFirstAudio()
@@ -818,13 +817,7 @@ class Ic705RxSession internal constructor(
 
     private fun startDiscovery(role: Ic705ChannelRole) {
         val currentGeneration = generation
-        sendAreYouThere(role)
-        startFixedTask(
-            key = discoveryTask(role),
-            initialDelayMillis = config.timing.discoveryPeriodMillis,
-            periodMillis = config.timing.discoveryPeriodMillis,
-            expectedGeneration = currentGeneration,
-        ) { sendAreYouThere(role) }
+        startDiscoveryProbes(role, currentGeneration)
         replaceTask(
             discoveryTimeoutTask(role),
             controlExecutor.schedule(
@@ -837,6 +830,19 @@ class Ic705RxSession internal constructor(
                 TimeUnit.MILLISECONDS,
             ),
         )
+    }
+
+    private fun startDiscoveryProbes(role: Ic705ChannelRole) =
+        startDiscoveryProbes(role, generation)
+
+    private fun startDiscoveryProbes(role: Ic705ChannelRole, currentGeneration: Long) {
+        sendAreYouThere(role)
+        startFixedTask(
+            key = discoveryTask(role),
+            initialDelayMillis = config.timing.discoveryPeriodMillis,
+            periodMillis = config.timing.discoveryPeriodMillis,
+            expectedGeneration = currentGeneration,
+        ) { sendAreYouThere(role) }
     }
 
     private fun sendAreYouThere(role: Ic705ChannelRole) {
@@ -974,145 +980,19 @@ class Ic705RxSession internal constructor(
         ),
     )
 
-    private fun checkWatchdog() {
-        val now = monotonicMillis()
-        val pttPossiblyAsserted = pttStateMachine.isTransmitting
-        for (role in WATCHDOG_ROLE_ORDER) {
-            val runtime = channelRuntimes[role] ?: continue
-            if (runtime.remoteId == null) continue
-            if (
-                role == Ic705ChannelRole.AUDIO &&
-                shouldSuppressIc705AudioWatchdog(
-                    pttPossiblyAsserted = pttPossiblyAsserted,
-                    nowMillis = now,
-                    graceUntilMillis = audioWatchdogGraceUntilMillis,
-                )
-            ) {
-                continue
-            }
-
-            val lastRx = runtime.lastReceivedAtMillis.get()
-            val age = (now - lastRx).coerceAtLeast(0L)
-            val timeout = ic705ChannelWatchdogTimeoutMillis(config.timing, role)
-            val recovery = streamRecoveries[role]
-
-            val decision = ic705StreamWatchdogDecision(
-                role = role,
-                lastRxMillis = lastRx,
-                ageMillis = age,
-                timeoutMillis = timeout,
-                pttPossiblyAsserted = pttPossiblyAsserted,
-                activeRecoveryAttempt = recovery?.attempt,
-                activeRecoveryBaselineRxMillis = recovery?.baselineRxMillis,
-                recoveryDeadlineReached = recovery?.let { now >= it.deadlineMillis } ?: false,
-                maxSoftRecoveryAttempts = config.timing.streamRecoveryAttempts,
-            )
-            when (decision) {
-                Ic705WatchdogDecision.SOFT_RECOVERY_SUCCEEDED -> {
-                    val attempt = checkNotNull(recovery).attempt
-                    streamRecoveries.remove(role)
-                    cancelTask(discoveryTask(role))
-                    cancelTask(discoveryTimeoutTask(role))
-                    startPing(role)
-                    if (role == Ic705ChannelRole.CIV && wireProfile.sendTrackedIdle) startIdle(role)
-                    Log.i(TAG, "soft recovery succeeded role=$role attempt=${attempt} age=${age}ms")
-                    safeCallback {
-                        callbacks.onStreamRecovery(
-                            Ic705StreamRecoveryEvent(
-                                role = role,
-                                outcome = Ic705StreamRecoveryOutcome.SUCCEEDED,
-                                attempt = attempt,
-                                ageMillis = age,
-                            ),
-                        )
-                    }
-                    continue
-                }
-
-                Ic705WatchdogDecision.HEALTHY,
-                Ic705WatchdogDecision.WAIT_FOR_SOFT_RECOVERY -> continue
-
-                Ic705WatchdogDecision.START_SOFT_RECOVERY,
-                Ic705WatchdogDecision.RETRY_SOFT_RECOVERY -> {
-                    val attempt = (recovery?.attempt ?: 0) + 1
-                    beginStreamSoftRecovery(runtime, now, age, attempt)
-                    return
-                }
-
-                Ic705WatchdogDecision.ESCALATE -> {
-                    val attempt = recovery?.attempt ?: 0
-                    streamRecoveries.remove(role)
-                    Log.w(
-                        TAG,
-                        "watchdog escalation role=$role age=${age}ms timeout=${timeout}ms " +
-                            "softAttempts=$attempt ptt=${pttStateMachine.state} " +
-                            "phase=${engineState.phase} generation=$generation",
-                    )
-                    if (role != Ic705ChannelRole.CONTROL) {
-                        safeCallback {
-                            callbacks.onStreamRecovery(
-                                Ic705StreamRecoveryEvent(
-                                    role = role,
-                                    outcome = Ic705StreamRecoveryOutcome.ESCALATED,
-                                    attempt = attempt,
-                                    ageMillis = age,
-                                ),
-                            )
-                        }
-                    }
-                    dispatch(Ic705RxSessionEngine.Event.RecoverableFailure("$role timeout"))
-                    return
-                }
-            }
-        }
-    }
-
-    private fun beginStreamSoftRecovery(
-        runtime: ChannelRuntime,
-        now: Long,
-        age: Long,
-        attempt: Int,
-    ) {
-        val role = runtime.role
-        require(role != Ic705ChannelRole.CONTROL)
-        streamRecoveries[role] = StreamRecoveryState(
-            attempt = attempt,
-            baselineRxMillis = runtime.lastReceivedAtMillis.get(),
-            deadlineMillis = now + config.timing.streamRecoveryResponseMillis,
-        )
+    private fun pauseStreamForRecovery(role: Ic705ChannelRole) {
         cancelTask(pingTask(role))
         cancelTask(idleTask(role))
         cancelTask(discoveryTask(role))
         cancelTask(discoveryTimeoutTask(role))
+        if (role == Ic705ChannelRole.AUDIO) receiveAudio.recoverStream()
+    }
 
-        if (role == Ic705ChannelRole.AUDIO) {
-            receiveAudio.recoverStream()
-        }
-
-        Log.w(
-            TAG,
-            "soft recovery start role=$role attempt=$attempt age=${age}ms " +
-                "phase=${engineState.phase} generation=$generation",
-        )
-        safeCallback {
-            callbacks.onStreamRecovery(
-                Ic705StreamRecoveryEvent(
-                    role = role,
-                    outcome = Ic705StreamRecoveryOutcome.STARTED,
-                    attempt = attempt,
-                    ageMillis = age,
-                ),
-            )
-        }
-
-        val expectedGeneration = generation
-        sendAreYouThere(role)
-        startFixedTask(
-            key = discoveryTask(role),
-            initialDelayMillis = config.timing.discoveryPeriodMillis,
-            periodMillis = config.timing.discoveryPeriodMillis,
-            expectedGeneration = expectedGeneration,
-        ) { sendAreYouThere(role) }
+    private fun resumeRecoveredStream(role: Ic705ChannelRole) {
+        cancelTask(discoveryTask(role))
+        cancelTask(discoveryTimeoutTask(role))
+        startPing(role)
+        if (role == Ic705ChannelRole.CIV && wireProfile.sendTrackedIdle) startIdle(role)
     }
 
     private fun scheduleConnectionInfoSettle() =
@@ -1354,12 +1234,6 @@ class Ic705RxSession internal constructor(
         const val TASK_TOKEN_RENEWAL = "token-renewal"
         const val TASK_RETRY = "retry"
         const val TASK_STAGE_TIMEOUT = "stage-timeout"
-
-        val WATCHDOG_ROLE_ORDER = arrayOf(
-            Ic705ChannelRole.CONTROL,
-            Ic705ChannelRole.CIV,
-            Ic705ChannelRole.AUDIO,
-        )
     }
 }
 
