@@ -362,6 +362,41 @@ class Ic705RxSessionTest {
     }
 
     @Test
+    fun retiredAudioRuntimeCannotSendOrRetransmitThroughReplacementSocket() {
+        val factory = FakeChannelFactory {}
+        val channels = Ic705SessionChannels(
+            testConfig(quietTiming()), factory, Ic705RxWireProfile.WFVIEW, { 1 }, { 1_000L }, Any(),
+        )
+        fun openChannels() = channels.open(onDatagram = { _, _ -> }, onError = {})
+        openChannels()
+        val oldAudio = channels.getValue(AUDIO)
+        val oldSocket = factory.channel(AUDIO)
+        val packet = Ic705ControlPacketCodec.encode(
+            Ic705ControlPacket(Ic705ControlPacketCodec.TYPE_NULL, 0, oldAudio.localId, AUDIO_RADIO_ID),
+        )
+        try {
+            oldAudio.remoteId = AUDIO_RADIO_ID
+            assertTrue(oldAudio.sendTracked(packet))
+            val oldSequence = Ic705ControlPacketCodec.decode(oldSocket.sentPackets.single()).sequence
+            val request = Ic705ControlPacketCodec.encode(
+                Ic705ControlPacket(
+                    Ic705ControlPacketCodec.TYPE_RETRANSMIT, oldSequence, AUDIO_RADIO_ID, oldAudio.localId,
+                ),
+            )
+            channels.close()
+            openChannels()
+            val newSocket = factory.channel(AUDIO)
+
+            assertFalse(oldAudio.sendTracked(packet))
+            oldAudio.retransmit(request)
+            assertEquals(1, oldSocket.sentPackets.size)
+            assertTrue(newSocket.sentPackets.isEmpty())
+        } finally {
+            channels.close()
+        }
+    }
+
+    @Test
     fun transmitSendsPttOnAndStreamsAudioConcurrently() {
         val harness = SessionHarness()
         try {

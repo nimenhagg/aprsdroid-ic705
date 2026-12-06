@@ -45,7 +45,19 @@
 
 - 在 `Ic705RxAudioReceiver` 外收拢队列、当前 receiver、首帧和 reset 的协调。保留 socket 代次校验、关机屏障与 RX 写入原子性，在 control executor 上继续发布现有事件。先画出 `audioLifecycleLock` 覆盖范围，再迁移字段。只改这一条链路。
 - 验收：旧代 socket/任务失效，AUDIO 局部恢复重建 receiver，阻塞 PCM 写期间 close 回调不会提前，队列满时仍丢最老帧，断流 reset 的次数和原因符合原行为。
-- 附加阶段须由此处复盘决定。若仍有清晰收益，再单拆 TX pacing、drain 和发送循环，保留 PTT 准入与 close 的原互斥。Transport、watchdog 执行层和统一并发模型留待另议。主文件低于 1,000 行通常会跨入这些边界，本路线图不以此为验收。
+
+## 阶段二：TX、watchdog 与 UDP 通道所有权
+
+| 所有者 | 职责 |
+|---|---|
+| `Ic705SessionTransmitAudio` | TX pacing、drain、cooldown，并持有准入时的 AUDIO 运行时 |
+| `Ic705SessionStreamWatchdog` | 角色化超时、局部恢复尝试和 TX 后 AUDIO 宽限 |
+| `Ic705SessionChannels` | 当前 UDP 运行时、端点 ID、序列、发送、重传缓存和 ping |
+| `Ic705RxSession` | reducer 动作、代次校验、协议事件分发、定时器和 TX 准入 |
+
+- 每个 runtime 持有本代 socket 和重传缓存。发送失败时先删除缓存条目，再允许并发 retransmit 查询。旧 runtime 退役后拒绝新发送。
+- 等待 PTT OFF ACK 或回读时，当前 CI-V 仍可收发。放弃等待的时限与后续 backend 接管限制沿用关停流程。
+- 回归覆盖旧代定时器和报文、旧 AUDIO runtime 发送与重传、发射中 stop 等待放开 PTT，以及局部恢复动作次序。
 
 ## 每个 PR 的检查
 

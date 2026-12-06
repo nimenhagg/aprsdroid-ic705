@@ -8,7 +8,6 @@ import android.util.Log
 import java.io.Closeable
 import net.ab0oo.aprs.parser.APRSPacket
 import org.aprsdroid.app.backend.encodeIc705AprsPcm
-import org.aprsdroid.app.ic705.protocol.Ic705CivDatagram
 import org.aprsdroid.app.ic705.protocol.Ic705CivDatagramCodec
 import org.aprsdroid.app.ic705.session.Ic705PttActions
 import org.aprsdroid.app.ic705.session.Ic705PttState
@@ -19,7 +18,6 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.security.SecureRandom
-import java.util.EnumMap
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -28,18 +26,13 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 import org.aprsdroid.app.audio.PcmSink
 import org.aprsdroid.app.diagnostic.AppLog
 import org.aprsdroid.app.ic705.protocol.Ic705CivChannelAction
-import org.aprsdroid.app.ic705.protocol.Ic705CivOpenClosePacket
-import org.aprsdroid.app.ic705.protocol.Ic705ControlPacket
 import org.aprsdroid.app.ic705.protocol.Ic705ControlPacketCodec
 import org.aprsdroid.app.ic705.protocol.Ic705HandshakeCodec
-import org.aprsdroid.app.ic705.protocol.Ic705PingPacket
 import org.aprsdroid.app.ic705.protocol.Ic705ProtocolException
 import org.aprsdroid.app.ic705.transport.Ic705ChannelRole
-import org.aprsdroid.app.ic705.transport.Ic705DatagramChannel
 import org.aprsdroid.app.ic705.transport.Ic705DatagramChannelFactory
 import org.aprsdroid.app.ic705.transport.Ic705DatagramSocketFactory
 import org.aprsdroid.app.ic705.transport.Ic705ReceivedDatagram
@@ -103,40 +96,18 @@ class Ic705RxSession internal constructor(
         wireProfile = wireProfile,
     )
 
-    private inner class ChannelRuntime(
-        val role: Ic705ChannelRole,
-        val trackedPackets: Ic705TrackedPacketStore,
-        val lastReceivedAtMillis: AtomicLong,
-        @Volatile var pingSequence: Int = 0,
-    ) {
-        var localId: Int
-            get() = channelSnapshot.channels.getValue(role).localId
-            set(value) {
-                updateChannelIds(role) { it.copy(localId = value) }
-            }
-
-        var remoteId: Int?
-            get() = channelSnapshot.channels.getValue(role).remoteId
-            set(value) {
-                updateChannelIds(role) { it.copy(remoteId = value) }
-            }
-    }
-
     private val audioLifecycleLock = Any()
     private val pttStartLock = Any()
-    private val channels: MutableMap<Ic705ChannelRole, Ic705DatagramChannel> =
-        java.util.Collections.synchronizedMap(EnumMap<Ic705ChannelRole, Ic705DatagramChannel>(Ic705ChannelRole::class.java))
-    private val channelRuntimes: MutableMap<Ic705ChannelRole, ChannelRuntime> =
-        java.util.Collections.synchronizedMap(EnumMap<Ic705ChannelRole, ChannelRuntime>(Ic705ChannelRole::class.java))
+    private val udpChannels = Ic705SessionChannels(
+        config, channelFactory, wireProfile, randomInt, monotonicMillis, audioLifecycleLock,
+    )
     private val scheduledTasks = Ic705SessionTaskRegistry()
-    @Volatile
-    private var channelSnapshot = Ic705ChannelSnapshot()
 
     private val streamWatchdog = Ic705SessionStreamWatchdog(
         timing = config.timing,
         monotonicMillis = monotonicMillis,
         lastReceiveClock = { role ->
-            channelRuntimes[role]?.takeIf { it.remoteId != null }?.lastReceivedAtMillis
+            udpChannels[role]?.takeIf { it.remoteId != null }?.lastReceivedAtMillis
         },
         context = { "phase=${engineState.phase} generation=$generation" },
         pauseStream = ::pauseStreamForRecovery,
@@ -149,29 +120,14 @@ class Ic705RxSession internal constructor(
     private val pttStateMachine: Ic705PttStateMachine = Ic705PttStateMachine(
         actions = object : Ic705PttActions {
             override fun sendCivFrame(frame: ByteArray) {
-                val runtime = checkNotNull(channelRuntimes[Ic705ChannelRole.CIV]) {
+                val runtime = checkNotNull(udpChannels[Ic705ChannelRole.CIV]) {
                     "CI-V channel is unavailable"
                 }
-                val snapshot = channelSnapshot
-                val ids = snapshot.channels[runtime.role]
-                val remoteId = checkNotNull(ids?.remoteId) {
-                    "CI-V remote endpoint is unavailable"
-                }
-                val civEnvelope = Ic705CivDatagramCodec.encode(
-                    Ic705CivDatagram(
-                        type = 0,
-                        sequence = 0,
-                        senderId = ids.localId,
-                        receiverId = remoteId,
-                        civSequence = nextCivSequence(runtime.role),
-                        civFrame = frame,
-                    )
-                )
-                sendTracked(Ic705ChannelRole.CIV, civEnvelope)
+                runtime.sendCivFrame(frame)
             }
 
             override fun sendAudioDatagram(datagram: ByteArray) {
-                sendUntracked(Ic705ChannelRole.AUDIO, datagram)
+                udpChannels[Ic705ChannelRole.AUDIO]?.sendUntracked(datagram)
             }
 
             override fun onStateChanged(state: Ic705PttState) {
@@ -210,8 +166,7 @@ class Ic705RxSession internal constructor(
         monotonicMillis = monotonicMillis,
         isClosed = { closed },
         phase = { engineState.phase },
-        isAudioOpen = { channels[Ic705ChannelRole.AUDIO]?.isOpen == true },
-        sendAudio = { sendTracked(Ic705ChannelRole.AUDIO, it) },
+        isCurrentAudio = { udpChannels[Ic705ChannelRole.AUDIO] === it && !closingSockets },
     )
 
     private val shutdown = Ic705SessionShutdown(
@@ -272,6 +227,10 @@ class Ic705RxSession internal constructor(
 
     internal fun transmitPcm(samples: ShortArray): Boolean {
         val txSnapshot = synchronized(audioLifecycleLock) {
+            if (txStartPending || transmitAudio.isRunning || pttStateMachine.isTransmitting) {
+                Log.w(TAG, "transmit() rejected: a transmission is already active")
+                return false
+            }
             val cooldownRemaining = transmitAudio.cooldownRemainingMillis()
             if (cooldownRemaining > 0) {
                 Log.w(TAG, "transmit() rejected by cooldown guard (${cooldownRemaining}ms remaining)")
@@ -281,16 +240,12 @@ class Ic705RxSession internal constructor(
                 Log.w(TAG, "transmit() rejected: engine phase is ${engineState.phase}")
                 return false
             }
-            if (txStartPending || pttStateMachine.isTransmitting) {
-                Log.w(TAG, "transmit() rejected: ptt is already transmitting")
-                return false
-            }
             if (closed) {
                 Log.w(TAG, "transmit() rejected: session is closed")
                 return false
             }
-            val snapshot = channelSnapshot
-            val audioRuntime = channelRuntimes[Ic705ChannelRole.AUDIO]
+            val snapshot = udpChannels.snapshot
+            val audioRuntime = udpChannels[Ic705ChannelRole.AUDIO]
             val audioIds = snapshot.channels[Ic705ChannelRole.AUDIO]
             val audioRemoteId = audioIds?.remoteId
             if (audioRuntime == null || audioRemoteId == null) {
@@ -298,9 +253,9 @@ class Ic705RxSession internal constructor(
                 return false
             }
             txStartPending = true
-            snapshot to requireNotNull(audioIds)
+            Triple(snapshot, requireNotNull(audioIds), audioRuntime)
         }
-        val (snapshot, audioIds) = txSnapshot
+        val (snapshot, audioIds, audioRuntime) = txSnapshot
         val packetizer = Ic705TxAudioPacketizer(
             senderId = audioIds.localId,
             receiverId = requireNotNull(audioIds.remoteId),
@@ -314,11 +269,11 @@ class Ic705RxSession internal constructor(
             throw error
         }
         val sequenceCommitted = synchronized(audioLifecycleLock) {
-            if (channelSnapshot.resetEpoch != snapshot.resetEpoch || closed) {
+            if (udpChannels.snapshot.resetEpoch != snapshot.resetEpoch || closed) {
                 txStartPending = false
                 false
             } else {
-                channelSnapshot = channelSnapshot.withTxSequences(
+                udpChannels.commitTxSequences(
                     outerSequence = packetizer.outerSequence,
                     audioSequence = packetizer.audioSequence,
                 )
@@ -329,7 +284,10 @@ class Ic705RxSession internal constructor(
 
         val started = try {
             synchronized(pttStartLock) {
-                if (closed || closingSockets || engineState.phase != Ic705RxSessionEngine.Phase.RECEIVING) {
+                if (
+                    closed || closingSockets || engineState.phase != Ic705RxSessionEngine.Phase.RECEIVING ||
+                    udpChannels[Ic705ChannelRole.AUDIO] !== audioRuntime
+                ) {
                     false
                 } else {
                     pttStateMachine.beginTransmission()
@@ -341,13 +299,16 @@ class Ic705RxSession internal constructor(
             reportIssue(Ic705RxSessionIssueCode.SOCKET_IO, Ic705ChannelRole.CIV)
             return false
         }
-        synchronized(audioLifecycleLock) { txStartPending = false }
-        if (!started) {
-            Log.w(TAG, "transmit() pttStateMachine.beginTransmission() returned false")
-            return false
+        try {
+            if (!started) {
+                Log.w(TAG, "transmit() pttStateMachine.beginTransmission() returned false")
+                return false
+            }
+            transmitAudio.start(datagrams, audioRuntime)
+            return true
+        } finally {
+            synchronized(audioLifecycleLock) { txStartPending = false }
         }
-        transmitAudio.start(datagrams)
-        return true
     }
 
     override fun close() {
@@ -435,54 +396,11 @@ class Ic705RxSession internal constructor(
         val currentGeneration = generation
         discoveredRadioAddress = null
         controlHandshake.reset(if (wireProfile.randomizeTokenRequest) randomInt() and 0xffff else 0)
-        synchronized(audioLifecycleLock) {
-            val previousSnapshot = channelSnapshot
-            channelSnapshot = previousSnapshot.resetChannels()
-        }
         receiveAudio.resetFirstAudio()
-        val now = monotonicMillis()
-
-        Ic705ChannelRole.values().forEach { role ->
-            val runtime = ChannelRuntime(
-                role = role,
-                trackedPackets = Ic705TrackedPacketStore(
-                    initialSequence = wireProfile.initialTrackedSequence,
-                    monotonicMillis = monotonicMillis,
-                ),
-                lastReceivedAtMillis = AtomicLong(now),
-            )
-            channelRuntimes[role] = runtime
-            synchronized(audioLifecycleLock) {
-                channelSnapshot = channelSnapshot.withChannelIds(role, Ic705ChannelIds(localId = 0))
-            }
-            channels[role] = channelFactory.create(
-                role,
-                preferredLocalAddress(role),
-                { datagram -> onTransportDatagram(currentGeneration, runtime, datagram) },
-                { onTransportError(currentGeneration, role) },
-            )
-        }
-
-        channels.getValue(Ic705ChannelRole.CONTROL).setRemoteEndpoint(
-            InetSocketAddress(config.radioAddress, config.controlPort),
-            lockSource = false,
+        udpChannels.open(
+            onDatagram = { runtime, datagram -> onTransportDatagram(currentGeneration, runtime, datagram) },
+            onError = { role -> onTransportError(currentGeneration, role) },
         )
-        channels.values.forEach(Ic705DatagramChannel::open)
-        channelRuntimes.values.forEach { runtime ->
-            val channel = channels.getValue(runtime.role)
-            val localId = if (wireProfile.randomizeClientId) {
-                // Official RS-BA1 captures assign a fresh independent 32-bit ID to
-                // control, CI-V, and audio on every connection, despite fixed ports.
-                randomInt().takeUnless { it == 0 } ?: 1
-            } else {
-                ic705ClientIdForEndpoint(null, channel.localPort)
-            }
-            synchronized(audioLifecycleLock) {
-                val snapshot = channelSnapshot
-                val ids = requireNotNull(snapshot.channels[runtime.role]).copy(localId = localId)
-                channelSnapshot = snapshot.withChannelIds(runtime.role, ids)
-            }
-        }
         startFixedTask(
             key = TASK_WATCHDOG,
             initialDelayMillis = config.timing.watchdogPeriodMillis,
@@ -491,17 +409,6 @@ class Ic705RxSession internal constructor(
             block = { streamWatchdog.tick(pttStateMachine) },
         )
         dispatch(Ic705RxSessionEngine.Event.SocketsOpened)
-    }
-
-    private fun preferredLocalAddress(role: Ic705ChannelRole): InetSocketAddress {
-        val requestedPort = when (role) {
-            Ic705ChannelRole.CONTROL -> config.controlPort
-            Ic705ChannelRole.CIV -> config.controlPort + 1
-            Ic705ChannelRole.AUDIO -> config.controlPort + 2
-        }
-        // A successful RS-BA1 capture uses symmetric local/remote endpoints for
-        // all three channels: 50001 control, 50002 CI-V, and 50003 audio.
-        return InetSocketAddress(if (requestedPort in 1..0xffff) requestedPort else 0)
     }
 
     private fun closeSockets(sendProtocolClose: Boolean) {
@@ -519,9 +426,7 @@ class Ic705RxSession internal constructor(
             }
         }
         if (sendProtocolClose) bestEffortProtocolClose()
-        channels.values.forEach { channel -> runCatching(channel::close) }
-        channels.clear()
-        channelRuntimes.clear()
+        udpChannels.close()
         streamWatchdog.clearRecoveries()
         discoveredRadioAddress = null
         controlHandshake.reset()
@@ -529,42 +434,26 @@ class Ic705RxSession internal constructor(
     }
 
     private fun bestEffortProtocolClose() {
-        val civ = channelRuntimes[Ic705ChannelRole.CIV]
+        val civ = udpChannels[Ic705ChannelRole.CIV]
         if (civ?.remoteId != null) {
             runCatching {
-                sendTracked(
-                    Ic705ChannelRole.CIV,
-                    Ic705HandshakeCodec.encodeCivOpenClose(
-                        Ic705CivOpenClosePacket(
-                            sequence = 0,
-                            senderId = civ.localId,
-                            receiverId = requireNotNull(civ.remoteId),
-                            civSequence = nextCivSequence(civ),
-                            action = Ic705CivChannelAction.CLOSE,
-                        ),
-                    ),
+                civ.sendTracked(
+                    civ.civOpenClosePacket(Ic705CivChannelAction.CLOSE),
                 )
             }
         }
-        val control = channelRuntimes[Ic705ChannelRole.CONTROL]
+        val control = udpChannels[Ic705ChannelRole.CONTROL]
         if (control?.remoteId != null) {
             runCatching {
                 controlHandshake.deleteToken(control.localId, requireNotNull(control.remoteId))?.let { packet ->
-                    sendTracked(Ic705ChannelRole.CONTROL, packet)
+                    control.sendTracked(packet)
                 }
             }
         }
-        channelRuntimes.values.forEach { runtime ->
+        udpChannels.runtimes.forEach { runtime ->
             if (runtime.remoteId != null) {
                 runCatching {
-                    sendUntracked(
-                        runtime.role,
-                        controlPacket(
-                            type = Ic705ControlPacketCodec.TYPE_DISCONNECT,
-                            sequence = 0,
-                            runtime = runtime,
-                        ),
-                    )
+                    runtime.sendUntracked(runtime.controlPacket(Ic705ControlPacketCodec.TYPE_DISCONNECT))
                 }
             }
         }
@@ -572,7 +461,7 @@ class Ic705RxSession internal constructor(
 
     private fun onTransportDatagram(
         expectedGeneration: Long,
-        runtime: ChannelRuntime,
+        runtime: Ic705SessionChannels.Runtime,
         datagram: Ic705ReceivedDatagram,
     ) {
         val role = runtime.role
@@ -599,13 +488,13 @@ class Ic705RxSession internal constructor(
         }
     }
 
-    private fun handleDatagram(runtime: ChannelRuntime, datagram: Ic705ReceivedDatagram) {
+    private fun handleDatagram(runtime: Ic705SessionChannels.Runtime, datagram: Ic705ReceivedDatagram) {
         val role = runtime.role
         try {
             if (datagram.data.size == Ic705HandshakeCodec.PING_PACKET_SIZE) {
                 // Real radios use a zero declared-length field for ping packets,
                 // so they must be decoded before the generic envelope validator.
-                handlePing(runtime, datagram.data)
+                runtime.receivePing(datagram.data)
                 runtime.lastReceivedAtMillis.set(monotonicMillis())
                 return
             }
@@ -619,7 +508,7 @@ class Ic705RxSession internal constructor(
                     datagram.data.size in IC705_AUTHENTICATED_PACKET_SIZES -> {
                     handleControlSessionPacket(datagram.data)
                 }
-                isIc705VariableRetransmit(datagram.data) -> handleRetransmit(runtime, datagram.data)
+                isIc705VariableRetransmit(datagram.data) -> runtime.retransmit(datagram.data)
                 role == Ic705ChannelRole.CIV &&
                     datagram.data.size > Ic705CivDatagramCodec.HEADER_SIZE &&
                     (datagram.data[0x10].toInt() and 0xff) == Ic705CivDatagramCodec.CIV_MARKER -> {
@@ -645,33 +534,21 @@ class Ic705RxSession internal constructor(
         }
     }
 
-    private fun handleCivDatagram(runtime: ChannelRuntime, data: ByteArray) {
+    private fun handleCivDatagram(runtime: Ic705SessionChannels.Runtime, data: ByteArray) {
         val civPacket = Ic705CivDatagramCodec.decode(data, expectedReceiverId = runtime.localId)
         pttStateMachine.onCivReceived(civPacket.civFrame)
         safeCallback { callbacks.onCivFrame(civPacket.civFrame) }
     }
 
     private fun handleControlPacket(
-        runtime: ChannelRuntime,
+        runtime: Ic705SessionChannels.Runtime,
         data: ByteArray,
         source: InetSocketAddress,
     ) {
         val packet = Ic705ControlPacketCodec.decode(data, expectedReceiverId = runtime.localId)
         when (packet.type) {
-            Ic705ControlPacketCodec.TYPE_RETRANSMIT -> handleRetransmit(runtime, data)
-            Ic705ControlPacketCodec.TYPE_ARE_YOU_THERE -> {
-                sendUntracked(
-                    runtime.role,
-                    Ic705ControlPacketCodec.encode(
-                        Ic705ControlPacket(
-                            type = Ic705ControlPacketCodec.TYPE_I_AM_HERE,
-                            sequence = packet.sequence,
-                            senderId = runtime.localId,
-                            receiverId = packet.senderId,
-                        ),
-                    ),
-                )
-            }
+            Ic705ControlPacketCodec.TYPE_RETRANSMIT -> runtime.retransmit(data)
+            Ic705ControlPacketCodec.TYPE_ARE_YOU_THERE -> runtime.replyToDiscovery(packet)
             Ic705ControlPacketCodec.TYPE_I_AM_HERE -> {
                 onChannelDiscovered(runtime, packet.senderId, source)
             }
@@ -683,29 +560,18 @@ class Ic705RxSession internal constructor(
     }
 
     private fun onChannelDiscovered(
-        runtime: ChannelRuntime,
+        runtime: Ic705SessionChannels.Runtime,
         remoteId: Int,
         source: InetSocketAddress,
     ) {
         if (runtime.remoteId != null && !wireProfile.repeatReadyOnDuplicateDiscovery) return
-        synchronized(audioLifecycleLock) {
-            val snapshot = channelSnapshot
-            val ids = requireNotNull(snapshot.channels[runtime.role])
-            channelSnapshot = snapshot.withChannelIds(runtime.role, ids.copy(remoteId = remoteId))
-        }
-        channels.getValue(runtime.role).setRemoteEndpoint(source, lockSource = true)
+        runtime.remoteId = remoteId
+        runtime.channel.setRemoteEndpoint(source, lockSource = true)
         if (runtime.role == Ic705ChannelRole.CONTROL) discoveredRadioAddress = source.address
         cancelTask(discoveryTask(runtime.role))
         cancelTask(discoveryTimeoutTask(runtime.role))
         if (wireProfile.startPingBeforeReady) startPing(runtime.role)
-        sendUntracked(
-            runtime.role,
-            controlPacket(
-                type = Ic705ControlPacketCodec.TYPE_READY,
-                sequence = wireProfile.readySequence,
-                runtime = runtime,
-            ),
-        )
+        runtime.sendUntracked(runtime.controlPacket(Ic705ControlPacketCodec.TYPE_READY, wireProfile.readySequence))
         if (runtime.role == Ic705ChannelRole.CONTROL) {
             dispatch(Ic705RxSessionEngine.Event.ControlDiscovered)
         } else if (runtime.role == Ic705ChannelRole.AUDIO) {
@@ -713,7 +579,7 @@ class Ic705RxSession internal constructor(
         }
     }
 
-    private fun onChannelReady(runtime: ChannelRuntime) {
+    private fun onChannelReady(runtime: Ic705SessionChannels.Runtime) {
         when (runtime.role) {
             Ic705ChannelRole.CONTROL -> {
                 if (!wireProfile.startPingBeforeReady) startPing(runtime.role)
@@ -721,17 +587,8 @@ class Ic705RxSession internal constructor(
                 dispatch(Ic705RxSessionEngine.Event.ControlReady)
             }
             Ic705ChannelRole.CIV -> {
-                sendTracked(
-                    runtime.role,
-                    Ic705HandshakeCodec.encodeCivOpenClose(
-                        Ic705CivOpenClosePacket(
-                            sequence = 0,
-                            senderId = runtime.localId,
-                            receiverId = requireNotNull(runtime.remoteId),
-                            civSequence = nextCivSequence(runtime),
-                            action = Ic705CivChannelAction.OPEN,
-                        ),
-                    ),
+                runtime.sendTracked(
+                    runtime.civOpenClosePacket(Ic705CivChannelAction.OPEN),
                 )
                 if (wireProfile.sendTrackedIdle) startIdle(runtime.role)
                 dispatch(Ic705RxSessionEngine.Event.CivReady)
@@ -740,39 +597,19 @@ class Ic705RxSession internal constructor(
         }
     }
 
-    private fun handlePing(runtime: ChannelRuntime, data: ByteArray) {
-        val packet = Ic705HandshakeCodec.decodePing(data, expectedReceiverId = runtime.localId)
-        if (packet.isReply) {
-            if (packet.sequence == runtime.pingSequence) {
-                runtime.pingSequence = (runtime.pingSequence + 1) and 0xffff
-            }
-        } else {
-            sendUntracked(
-                runtime.role,
-                Ic705HandshakeCodec.encodePing(
-                    packet.copy(
-                        senderId = runtime.localId,
-                        receiverId = packet.senderId,
-                        isReply = true,
-                    ),
-                ),
-            )
-        }
-    }
-
     private fun handleControlSessionPacket(data: ByteArray) {
-        val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
+        val control = udpChannels.getValue(Ic705ChannelRole.CONTROL)
         controlHandshake.receive(data, control.localId) { control.remoteId = it }
     }
 
     private fun sendLogin() {
-        val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
-        sendTracked(control.role, controlHandshake.login(control.localId, control.remoteId))
+        val control = udpChannels.getValue(Ic705ChannelRole.CONTROL)
+        control.sendTracked(controlHandshake.login(control.localId, control.remoteId))
     }
 
     private fun sendTokenConfirmation(token: Int) {
-        val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
-        sendTracked(control.role, controlHandshake.confirmToken(control.localId, control.remoteId, token))
+        val control = udpChannels.getValue(Ic705ChannelRole.CONTROL)
+        control.sendTracked(controlHandshake.confirmToken(control.localId, control.remoteId, token))
         startFixedTask(
             key = TASK_TOKEN_RENEWAL,
             initialDelayMillis = config.timing.tokenRenewalMillis,
@@ -783,31 +620,30 @@ class Ic705RxSession internal constructor(
     }
 
     private fun sendTokenRenewal() {
-        val control = channelRuntimes[Ic705ChannelRole.CONTROL] ?: return
+        val control = udpChannels[Ic705ChannelRole.CONTROL] ?: return
         val remoteId = control.remoteId ?: return
-        sendTracked(control.role, controlHandshake.renewToken(control.localId, remoteId))
+        control.sendTracked(controlHandshake.renewToken(control.localId, remoteId))
     }
 
     private fun sendConnectionInfo() {
-        val control = channelRuntimes.getValue(Ic705ChannelRole.CONTROL)
-        sendTracked(
-            control.role,
+        val control = udpChannels.getValue(Ic705ChannelRole.CONTROL)
+        control.sendTracked(
             controlHandshake.connectionInfo(
                 control.localId,
                 control.remoteId,
-                channels[Ic705ChannelRole.CIV]?.localPort,
-                channels[Ic705ChannelRole.AUDIO]?.localPort,
+                udpChannels[Ic705ChannelRole.CIV]?.channel?.localPort,
+                udpChannels[Ic705ChannelRole.AUDIO]?.channel?.localPort,
             ),
         )
     }
 
     private fun openStreams(endpoints: Ic705RxSessionEngine.StreamEndpoints) {
         val radioAddress = discoveredRadioAddress ?: config.radioAddress
-        channels[Ic705ChannelRole.CIV]?.setRemoteEndpoint(
+        udpChannels[Ic705ChannelRole.CIV]?.channel?.setRemoteEndpoint(
             InetSocketAddress(radioAddress, endpoints.civPort),
             lockSource = false,
         )
-        channels[Ic705ChannelRole.AUDIO]?.setRemoteEndpoint(
+        udpChannels[Ic705ChannelRole.AUDIO]?.channel?.setRemoteEndpoint(
             InetSocketAddress(radioAddress, endpoints.audioPort),
             lockSource = false,
         )
@@ -822,7 +658,7 @@ class Ic705RxSession internal constructor(
             discoveryTimeoutTask(role),
             controlExecutor.schedule(
                 {
-                    if (generation == currentGeneration && channelRuntimes[role]?.remoteId == null) {
+                    if (generation == currentGeneration && udpChannels[role]?.remoteId == null) {
                         dispatch(Ic705RxSessionEngine.Event.RecoverableFailure("$role discovery timeout"))
                     }
                 },
@@ -836,56 +672,24 @@ class Ic705RxSession internal constructor(
         startDiscoveryProbes(role, generation)
 
     private fun startDiscoveryProbes(role: Ic705ChannelRole, currentGeneration: Long) {
-        sendAreYouThere(role)
+        udpChannels[role]?.sendDiscoveryProbe()
         startFixedTask(
             key = discoveryTask(role),
             initialDelayMillis = config.timing.discoveryPeriodMillis,
             periodMillis = config.timing.discoveryPeriodMillis,
             expectedGeneration = currentGeneration,
-        ) { sendAreYouThere(role) }
-    }
-
-    private fun sendAreYouThere(role: Ic705ChannelRole) {
-        val runtime = channelRuntimes[role] ?: return
-        sendUntracked(
-            role,
-            Ic705ControlPacketCodec.encode(
-                Ic705ControlPacket(
-                    type = Ic705ControlPacketCodec.TYPE_ARE_YOU_THERE,
-                    sequence = 0,
-                    senderId = runtime.localId,
-                    receiverId = 0,
-                ),
-            ),
-        )
+        ) { udpChannels[role]?.sendDiscoveryProbe() }
     }
 
     private fun startPing(role: Ic705ChannelRole) {
         val currentGeneration = generation
-        sendPing(role)
+        udpChannels[role]?.sendPing()
         startFixedTask(
             key = pingTask(role),
             initialDelayMillis = config.timing.pingPeriodMillis,
             periodMillis = config.timing.pingPeriodMillis,
             expectedGeneration = currentGeneration,
-        ) { sendPing(role) }
-    }
-
-    private fun sendPing(role: Ic705ChannelRole) {
-        val runtime = channelRuntimes[role] ?: return
-        val remoteId = runtime.remoteId ?: return
-        sendUntracked(
-            role,
-            Ic705HandshakeCodec.encodePing(
-                Ic705PingPacket(
-                    sequence = runtime.pingSequence,
-                    senderId = runtime.localId,
-                    receiverId = remoteId,
-                    isReply = false,
-                    timestampBits = System.currentTimeMillis().toInt(),
-                ),
-            ),
-        )
+        ) { udpChannels[role]?.sendPing() }
     }
 
     private fun startIdle(role: Ic705ChannelRole) {
@@ -895,90 +699,10 @@ class Ic705RxSession internal constructor(
             periodMillis = config.timing.idleCheckPeriodMillis,
             expectedGeneration = generation,
         ) {
-            val runtime = channelRuntimes[role] ?: return@startFixedTask
-            if (
-                shouldSendIc705TrackedIdle(
-                    runtime.trackedPackets.millisSinceLastTracked(),
-                    config.timing.idleAfterMillis,
-                )
-            ) {
-                sendTracked(
-                    role,
-                    controlPacket(
-                        type = Ic705ControlPacketCodec.TYPE_NULL,
-                        sequence = 0,
-                        runtime = runtime,
-                    ),
-                )
-            }
+            val runtime = udpChannels[role] ?: return@startFixedTask
+            runtime.sendIdleIfDue()
         }
     }
-
-    private fun handleRetransmit(runtime: ChannelRuntime, data: ByteArray) {
-        Ic705ControlPacketCodec.decodeRetransmitRequest(data, runtime.localId).forEach { sequence ->
-            val stored = runtime.trackedPackets.find(sequence)
-            if (stored != null) {
-                sendUntracked(runtime.role, stored)
-            } else if (wireProfile.replyToUnknownRetransmit) {
-                sendUntracked(
-                    runtime.role,
-                    controlPacket(
-                        type = Ic705ControlPacketCodec.TYPE_NULL,
-                        sequence = sequence,
-                        runtime = runtime,
-                    ),
-                )
-            }
-        }
-    }
-
-    @Throws(IOException::class)
-    private fun sendTracked(role: Ic705ChannelRole, template: ByteArray) {
-        val runtime = channelRuntimes[role]
-            ?: throw IOException("$role runtime is unavailable")
-        val channel = channels[role]
-            ?: throw IOException("$role UDP channel is unavailable")
-        if (!channel.isOpen) {
-            throw IOException("$role UDP channel is not open")
-        }
-        val tracked = runtime.trackedPackets.track(template)
-        try {
-            channel.send(tracked.data)
-        } catch (error: Exception) {
-            runtime.trackedPackets.discard(tracked.sequence)
-            if (error is IOException) throw error
-            throw IOException("$role UDP send failed", error)
-        }
-    }
-
-    private fun sendUntracked(role: Ic705ChannelRole, data: ByteArray) {
-        val channel = channels[role] ?: run {
-            Log.w(TAG, "sendUntracked($role): channel not found")
-            return
-        }
-        if (!channel.isOpen) {
-            Log.w(TAG, "sendUntracked($role): channel is not open")
-            return
-        }
-        try {
-            channel.send(data)
-        } catch (e: Exception) {
-            Log.w(TAG, "sendUntracked($role) failed: ${e.message}")
-        }
-    }
-
-    private fun controlPacket(
-        type: Int,
-        sequence: Int,
-        runtime: ChannelRuntime,
-    ): ByteArray = Ic705ControlPacketCodec.encode(
-        Ic705ControlPacket(
-            type = type,
-            sequence = sequence,
-            senderId = runtime.localId,
-            receiverId = requireNotNull(runtime.remoteId),
-        ),
-    )
 
     private fun pauseStreamForRecovery(role: Ic705ChannelRole) {
         cancelTask(pingTask(role))
@@ -1197,30 +921,6 @@ class Ic705RxSession internal constructor(
     private fun safeCallback(block: () -> Unit) {
         runCatching(block)
     }
-
-    private fun updateChannelIds(
-        role: Ic705ChannelRole,
-        update: (Ic705ChannelIds) -> Ic705ChannelIds,
-    ) {
-        synchronized(audioLifecycleLock) {
-            val snapshot = channelSnapshot
-            val current = snapshot.channels.getValue(role)
-            channelSnapshot = snapshot.withChannelIds(role, update(current))
-        }
-    }
-
-    private fun nextCivSequence(role: Ic705ChannelRole): Int = synchronized(audioLifecycleLock) {
-        val snapshot = channelSnapshot
-        val current = snapshot.channels.getValue(role)
-        val result = current.civSequence
-        channelSnapshot = snapshot.withChannelIds(
-            role,
-            current.copy(civSequence = (result + 1) and 0xffff),
-        )
-        result
-    }
-
-    private fun nextCivSequence(runtime: ChannelRuntime): Int = nextCivSequence(runtime.role)
 
     private fun discoveryTask(role: Ic705ChannelRole) = "discovery-$role"
     private fun discoveryTimeoutTask(role: Ic705ChannelRole) = "discovery-timeout-$role"

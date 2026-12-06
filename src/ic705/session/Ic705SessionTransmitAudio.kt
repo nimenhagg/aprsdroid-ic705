@@ -14,12 +14,15 @@ internal class Ic705SessionTransmitAudio(
     private val monotonicMillis: () -> Long,
     private val isClosed: () -> Boolean,
     private val phase: () -> Ic705RxSessionEngine.Phase,
-    private val isAudioOpen: () -> Boolean,
-    private val sendAudio: (ByteArray) -> Unit,
+    private val isCurrentAudio: (Ic705SessionChannels.Runtime) -> Boolean,
 ) {
     val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ic705-tx").apply { isDaemon = true }
     }
+
+    @Volatile
+    var isRunning: Boolean = false
+        private set
 
     @Volatile
     private var lastTxCompletedMonotonicMillis = 0L
@@ -27,7 +30,8 @@ internal class Ic705SessionTransmitAudio(
     fun cooldownRemainingMillis(): Long =
         TX_COOLDOWN_GUARD_MILLIS - (monotonicMillis() - lastTxCompletedMonotonicMillis)
 
-    fun start(datagrams: List<ByteArray>) {
+    fun start(datagrams: List<ByteArray>, audio: Ic705SessionChannels.Runtime) {
+        isRunning = true
         ptt.onAudioStreamingStarted()
         try {
             executor.execute {
@@ -54,11 +58,10 @@ internal class Ic705SessionTransmitAudio(
                                 Thread.yield()
                             }
                         }
-                        if (!isAudioOpen()) {
-                            Log.w(TAG, "startTxAudioStreaming: AUDIO channel closed during transmission at packet $index")
-                            break
-                        }
-                        sendAudio(datagram)
+                        if (!audio.sendTracked(datagram) {
+                                isCurrentAudio(audio) && !isClosed() && ptt.state == Ic705PttState.TX_STREAMING
+                            }
+                        ) break
                     }
 
                     if (ptt.canStreamAudio && !isClosed()) {
@@ -73,18 +76,23 @@ internal class Ic705SessionTransmitAudio(
                     ptt.forceRelease("Streaming error: ${e.message}")
                 } finally {
                     ptt.finishTransmission()
-                    lastTxCompletedMonotonicMillis = monotonicMillis()
+                    complete()
                 }
             }
         } catch (e: RejectedExecutionException) {
             Log.e(TAG, "startTxAudioStreaming: TX executor rejected execution", e)
             ptt.forceRelease("TX executor shut down")
-            lastTxCompletedMonotonicMillis = monotonicMillis()
+            complete()
         } catch (e: Throwable) {
             Log.e(TAG, "startTxAudioStreaming: unexpected error", e)
             ptt.forceRelease("Unexpected error: ${e.message}")
-            lastTxCompletedMonotonicMillis = monotonicMillis()
+            complete()
         }
+    }
+
+    private fun complete() {
+        lastTxCompletedMonotonicMillis = monotonicMillis()
+        isRunning = false
     }
 
     private companion object {
