@@ -7,7 +7,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.aprsdroid.app.diagnostic.AppLog
 
 /** Coordinates transitions that close sockets and completion of terminal session close. */
@@ -25,16 +25,21 @@ internal class Ic705SessionShutdown(
         val onComplete: (() -> Unit)?,
     )
 
-    private val closed = AtomicBoolean(false)
+    private enum class ClosePhase {
+        OPEN,
+        CLOSING,
+        CLOSED,
+    }
+
+    private val closePhase = AtomicReference<ClosePhase>(ClosePhase.OPEN)
     private val closeMonitor = Any()
     private val pendingCloseCallbacks = mutableListOf<() -> Unit>()
-    private var closeComplete = false
 
     // Pending transitions are confined to the control executor.
     private var pendingTransition: PendingTransition? = null
 
     val isClosed: Boolean
-        get() = closed.get()
+        get() = closePhase.get() != ClosePhase.OPEN
 
     @Volatile
     var closingSockets: Boolean = false
@@ -44,11 +49,15 @@ internal class Ic705SessionShutdown(
         var initiateClose = false
         var alreadyComplete = false
         synchronized(closeMonitor) {
-            if (closeComplete) {
-                alreadyComplete = true
-            } else {
-                pendingCloseCallbacks += onClosed
-                initiateClose = closed.compareAndSet(false, true)
+            when (closePhase.get()) {
+                ClosePhase.OPEN -> {
+                    pendingCloseCallbacks += onClosed
+                    closePhase.set(ClosePhase.CLOSING)
+                    initiateClose = true
+                }
+                ClosePhase.CLOSING -> pendingCloseCallbacks += onClosed
+                ClosePhase.CLOSED -> alreadyComplete = true
+                else -> error("Invalid session close phase")
             }
         }
         if (alreadyComplete) {
@@ -152,7 +161,7 @@ internal class Ic705SessionShutdown(
 
     private fun finishClose() {
         val closeCallbacks = synchronized(closeMonitor) {
-            closeComplete = true
+            check(closePhase.compareAndSet(ClosePhase.CLOSING, ClosePhase.CLOSED))
             pendingCloseCallbacks.toList().also { pendingCloseCallbacks.clear() }
         }
         AppLog.i(LOG_TAG, "session_closed")

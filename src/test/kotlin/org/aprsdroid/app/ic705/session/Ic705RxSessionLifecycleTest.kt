@@ -113,6 +113,22 @@ class Ic705RxSessionLifecycleTest {
     }
 
     @Test
+    fun closeCallbackRegisteredAfterCompletionRunsImmediately() {
+        SessionHarness().use { harness ->
+            harness.advanceToReceiving()
+            val firstClose = CountDownLatch(1)
+            val lateClose = CountDownLatch(1)
+
+            harness.session.close { firstClose.countDown() }
+            assertTrue(firstClose.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
+            harness.session.close { lateClose.countDown() }
+            assertTrue(lateClose.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertTrue(harness.factory.allChannels().none { it.isOpen })
+        }
+    }
+
+    @Test
     fun blockedPttSendDoesNotBlockIncomingRxFramesOrOverflowAudioQueue() {
         val sink = CountingPcmSink()
         val harness = SessionHarness(audioSink = sink)
