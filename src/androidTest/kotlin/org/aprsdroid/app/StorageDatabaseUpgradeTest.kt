@@ -38,7 +38,8 @@ class StorageDatabaseUpgradeTest {
     }
 
     private fun verifyData(name: String, version: Int, hasFlags: Boolean) {
-        StorageDatabase(context, name).use { storage ->
+        val storage = StorageDatabase(context, name)
+        try {
             val db = storage.writableDatabase
             assertEquals(7, db.version)
             assertTrue(db.isWriteAheadLoggingEnabled)
@@ -100,6 +101,8 @@ class StorageDatabaseUpgradeTest {
                     names,
                 )
             }
+        } finally {
+            storage.close()
         }
     }
 
