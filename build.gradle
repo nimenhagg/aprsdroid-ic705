@@ -187,25 +187,10 @@ android {
 	}
 	sourceSets {
 		main {
-			manifest.srcFile(file('AndroidManifest.xml'))
-			java.srcDirs = ['src']
-			kotlin.srcDirs = ['src']
-			resources.srcDirs = ['src']
-			res.srcDirs = ['res']
-			assets.srcDirs = ['assets']
 			jniLibs.srcDirs = [
-				'libs',
 				layout.buildDirectory.dir('generated/rustJniLibs').get().asFile,
 				layout.buildDirectory.dir('generated/hamlibJniLibs').get().asFile,
 			]
-		}
-		androidTest {
-			java.srcDirs = ['androidTest/java']
-			kotlin.srcDirs = ['androidTest/java']
-		}
-		test {
-			java.srcDirs = ['test/java']
-			kotlin.srcDirs = ['test/java']
 		}
 	}
 	lint {
@@ -224,13 +209,18 @@ def verifyArchStrictProvider = providers.gradleProperty('verifyArch.strict').orE
 tasks.register('verifyArchitecture') {
 	group = 'verification'
 	description = 'Enforces architectural guardrails across UI dependencies, testing hooks, and tests.'
+	def productionKotlin = file("src/main/kotlin")
+	def unitTestKotlin = file("src/test/kotlin")
 	inputs.property('strict', verifyArchStrictProvider)
 	doLast {
 		def violations = []
 		def strict = Boolean.parseBoolean(verifyArchStrictProvider.get())
 
-		// Rule 1: src/ui/** must not import root package Activities
-		def uiDir = new File("src/ui")
+		// Rule 1: ui/** must not import root package Activities
+		def uiDir = new File(productionKotlin, "org/aprsdroid/app/ui")
+		if (!uiDir.isDirectory()) {
+			throw new GradleException("UI source directory missing: $uiDir")
+		}
 		if (uiDir.exists()) {
 			uiDir.eachFileRecurse(groovy.io.FileType.FILES) { file ->
 				if (file.name.endsWith('.kt')) {
@@ -245,8 +235,8 @@ tasks.register('verifyArchitecture') {
 
 		// Rules 2 & 3: Strict checks (enabled when -PverifyArch.strict=true)
 		if (strict) {
-			// Rule 2: No *ForTesting in production code (src/)
-			def srcDir = new File("src")
+			// Rule 2: No *ForTesting in production Kotlin
+			def srcDir = productionKotlin
 			if (srcDir.exists()) {
 				srcDir.eachFileRecurse(groovy.io.FileType.FILES) { file ->
 					if (file.name.endsWith('.kt')) {
@@ -259,8 +249,8 @@ tasks.register('verifyArchitecture') {
 				}
 			}
 
-			// Rule 3: test/**.kt must not contain Thread.sleep
-			def testDir = new File("test")
+			// Rule 3: unit-test Kotlin must not contain Thread.sleep
+			def testDir = unitTestKotlin
 			if (testDir.exists()) {
 				testDir.eachFileRecurse(groovy.io.FileType.FILES) { file ->
 					if (file.name.endsWith('.kt')) {
@@ -273,7 +263,7 @@ tasks.register('verifyArchitecture') {
 				}
 			}
 
-			// Rule 4 (Strict): src/ui/** must not contain string-based Activity lookups or navigation
+			// Rule 4 (Strict): ui/** must not contain string-based Activity lookups or navigation
 			if (uiDir.exists()) {
 				uiDir.eachFileRecurse(groovy.io.FileType.FILES) { file ->
 					if (file.name.endsWith('.kt')) {
@@ -286,7 +276,7 @@ tasks.register('verifyArchitecture') {
 				}
 			}
 
-			// Rule 5 (Strict): src/** must not contain internal backing fields or test hook methods
+			// Rule 5 (Strict): production Kotlin must not contain internal backing fields or test hook methods
 			if (srcDir.exists()) {
 				srcDir.eachFileRecurse(groovy.io.FileType.FILES) { file ->
 					if (file.name.endsWith('.kt')) {
@@ -308,8 +298,8 @@ tasks.register('verifyArchitecture') {
 				}
 			}
 
-			// Rule 6 (Strict): src/**/ui/viewmodel/*.kt constructors must not contain CoroutineScope
-			def vmDir = new File("src/ui/viewmodel")
+			// Rule 6 (Strict): ui/viewmodel/*.kt constructors must not contain CoroutineScope
+			def vmDir = new File(uiDir, "viewmodel")
 			if (vmDir.exists()) {
 				vmDir.eachFileRecurse(groovy.io.FileType.FILES) { file ->
 					if (file.name.endsWith('.kt')) {
@@ -331,13 +321,13 @@ tasks.register('verifyArchitecture') {
 				}
 			}
 
-			// Rule 7 (Strict): test/** must not contain Thread.sleep, parkNanos, Thread.onSpinWait, LockSupport, or Thread.yield
-			// Whitelist exception: test/java/org/aprsdroid/app/TestAsyncUtils.kt
+			// Rule 7 (Strict): unit-test Kotlin must not contain Thread.sleep, parkNanos, Thread.onSpinWait, LockSupport, or Thread.yield
+			// Whitelist exception: src/test/kotlin/org/aprsdroid/app/TestAsyncUtils.kt
 			if (testDir.exists()) {
 				testDir.eachFileRecurse(groovy.io.FileType.FILES) { file ->
 					if (file.name.endsWith('.kt')) {
 						def normalizedPath = file.path.replace('\\', '/')
-						if (normalizedPath.endsWith('test/java/org/aprsdroid/app/TestAsyncUtils.kt')) {
+						if (normalizedPath.endsWith('src/test/kotlin/org/aprsdroid/app/TestAsyncUtils.kt')) {
 							return
 						}
 						file.eachLine { line, lineNum ->

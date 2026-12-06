@@ -70,11 +70,11 @@
 
 ## 代码入口
 
-- `src/ic705/session/Ic705RxSession.kt`
-- `src/ic705/session/Ic705PttStateMachine.kt`
-- `src/ic705/session/Ic705RxSessionEngine.kt`
-- `src/ic705/backend/Ic705WifiBackendController.kt`
-- `src/ic705/backend/Ic705SessionGate.kt`
-- `test/java/org/aprsdroid/app/ic705/session/Ic705RxSessionTest.kt`
-- `test/java/org/aprsdroid/app/ic705/backend/Ic705WifiBackendControllerTest.kt`
-- `androidTest/java/org/aprsdroid/app/Ic705BackendHardwareSmokeTest.kt`
+- `src/main/kotlin/org/aprsdroid/app/ic705/session/Ic705RxSession.kt`
+- `src/main/kotlin/org/aprsdroid/app/ic705/session/Ic705PttStateMachine.kt`
+- `src/main/kotlin/org/aprsdroid/app/ic705/session/Ic705RxSessionEngine.kt`
+- `src/main/kotlin/org/aprsdroid/app/ic705/backend/Ic705WifiBackendController.kt`
+- `src/main/kotlin/org/aprsdroid/app/ic705/backend/Ic705SessionGate.kt`
+- `src/test/kotlin/org/aprsdroid/app/ic705/session/Ic705RxSessionTest.kt`
+- `src/test/kotlin/org/aprsdroid/app/ic705/backend/Ic705WifiBackendControllerTest.kt`
+- `src/androidTest/kotlin/org/aprsdroid/app/Ic705BackendHardwareSmokeTest.kt`

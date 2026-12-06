@@ -23,12 +23,12 @@
 | rigplane-core | MIT | 端点/客户端 ID 行为交叉验证 |
 | [N0BOY/FT8CN](https://github.com/N0BOY/FT8CN) | MIT | 12 kHz 音频节奏与字节序约定的交叉验证 |
 | Hamlib | LGPL-2.1 | USB CAT 控制的运行时依赖 |
-| Graywolf | GPL-2.0 | AFSK/AX.25 接收（位于 `src/audio/**`，属 GPL-2.0-only 范围） |
+| Graywolf | GPL-2.0 | AFSK/AX.25 接收（位于 `src/main/kotlin/org/aprsdroid/app/audio/**`，属 GPL-2.0-only 范围） |
 | [wfview](https://github.com/eliggett/wfview) | GPL-3.0 | **仅行为对照**，用于确认互操作性差异，非代码来源 |
 
 ## 3. 相似度核查记录（可复现）
 
-核查对象：`src/ic705/**` 与 wfview `src/radio/icom*.cpp`、`include/packettypes.h`。结论：
+核查对象：`src/main/kotlin/org/aprsdroid/app/ic705/**` 与 wfview `src/radio/icom*.cpp`、`include/packettypes.h`。结论：
 
 | 检查项 | 结果 |
 | --- | --- |

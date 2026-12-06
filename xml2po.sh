@@ -4,11 +4,11 @@
 PACKAGE=$(basename $PWD)
 
 TRAN=translations
-RES=res/values
+RES=src/main/res/values
 POT=$TRAN/$PACKAGE.pot
 PODIR=translations/$PACKAGE
 PO=$PODIR/$PACKAGE-
-CREDITS=res/values/translators.xml
+CREDITS=src/main/res/values/translators.xml
 
 download() {
 	FN=launchpad-$(date +%F).tar.gz
@@ -48,7 +48,7 @@ translate_po2xml() {
 		mkdir -p $dir
 		xml2po -a -l $lang -p $po $RES/strings.xml | sed "s/'/\\\\'/g" > $dir/strings.xml
 	done
-	sed -i 's/\\\\'\''/\\'\''/g' res/values-*/strings.xml
+	sed -i 's/\\\\'\''/\\'\''/g' src/main/res/values-*/strings.xml
 	[ -f $CREDITS ] && {
 		cat <<EOF
 <?xml version="1.0" encoding="utf-8"?>

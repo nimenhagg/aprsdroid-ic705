@@ -16,15 +16,15 @@
 
 | 范围 | 文件数 | 内容 |
 | --- | --- | --- |
-| `src/ic705/**` | 38 | IC-705 LAN 协议编解码、UDP 传输、会话状态机与恢复、PTT 时序、后端控制器、Android 网络绑定、诊断页 |
-| `src/radio/**` | 12 | Hamlib CAT 控制、USB 串口/音频路由、PTT 序列、电台型号目录、WLAN 型号表 |
-| `src/hamlib/**` | 5 | Hamlib JNI 封装（运行时依赖 LGPL-2.1 的 `libhamlib`） |
-| `src/diagnostic/**` | 6 + README | 结构化 JSONL 日志、诊断包导出、网络快照 |
-| `src/backend/Ic705WifiBackend.kt` | 1 | IC-705 WLAN 后端适配 |
-| `src/backend/Ic705AprsRadioSession.kt` | 1 | IC-705 APRS 发包适配，调用现有编码器 |
-| `src/backend/UsbRadioBackend.kt` | 1 | USB/Hamlib 电台后端适配 |
-| `src/ui/screen/Ic705RxDiagnosticScreen.kt` | 1 | IC-705 实时诊断界面 |
-| `test/java/org/aprsdroid/app/{ic705,radio,hamlib}/**` | 33 | 上述功能的单元测试 |
+| `src/main/kotlin/org/aprsdroid/app/ic705/**` | 38 | IC-705 LAN 协议编解码、UDP 传输、会话状态机与恢复、PTT 时序、后端控制器、Android 网络绑定、诊断页 |
+| `src/main/kotlin/org/aprsdroid/app/radio/**` | 12 | Hamlib CAT 控制、USB 串口/音频路由、PTT 序列、电台型号目录、WLAN 型号表 |
+| `src/main/kotlin/org/aprsdroid/app/hamlib/**` | 5 | Hamlib JNI 封装（运行时依赖 LGPL-2.1 的 `libhamlib`） |
+| `src/main/kotlin/org/aprsdroid/app/diagnostic/**`、`src/main/resources/diagnostic/README.md` | 6 + README | 结构化 JSONL 日志、诊断包导出、网络快照 |
+| `src/main/kotlin/org/aprsdroid/app/backend/Ic705WifiBackend.kt` | 1 | IC-705 WLAN 后端适配 |
+| `src/main/kotlin/org/aprsdroid/app/backend/Ic705AprsRadioSession.kt` | 1 | IC-705 APRS 发包适配，调用现有编码器 |
+| `src/main/kotlin/org/aprsdroid/app/backend/UsbRadioBackend.kt` | 1 | USB/Hamlib 电台后端适配 |
+| `src/main/kotlin/org/aprsdroid/app/ui/screen/Ic705RxDiagnosticScreen.kt` | 1 | IC-705 实时诊断界面 |
+| `src/test/kotlin/org/aprsdroid/app/{ic705,radio,hamlib}/**` | 33 | 上述功能的单元测试 |
 
 合计 98 个 Kotlin 文件。
 
@@ -44,10 +44,10 @@
 
 ## 3. 明确**不**适用附加授权的范围（保持 GPL-2.0-only）
 
-- `src/audio/**` —— 上游 AFSK / `AudioBufferProcessor.java` 血统，含 Graywolf（GPL-2.0）封装。
-- `src/backend/` 下其余文件（`AprsBackend.kt`、`BluetoothTnc.kt`、`TcpUploader.kt`、`UdpUploader.kt`、`HttpPostUploader.kt`、`UsbTnc.kt`、`AfskDemodulator.kt`、`AfskInWrapper.kt`、`AfskUploader.kt`、`AfskBluetoothAudioRouter.kt`）—— 上游 `src/backend/*.scala` 的移植或修改。
-- `src/tncproto/**`、`src/service/**`、其余 `src/*.kt` 顶层文件 —— 上游 `*.scala` / `*.java` 的移植或修改。
-- `res/**`、构建脚本与配置。
+- `src/main/kotlin/org/aprsdroid/app/audio/**`、`src/main/java/org/aprsdroid/app/audio/**` —— 上游 AFSK / `AudioBufferProcessor.java` 血统，含 Graywolf（GPL-2.0）封装。
+- `src/main/kotlin/org/aprsdroid/app/backend/` 下其余文件（`AprsBackend.kt`、`BluetoothTnc.kt`、`TcpUploader.kt`、`UdpUploader.kt`、`HttpPostUploader.kt`、`UsbTnc.kt`、`AfskDemodulator.kt`、`AfskInWrapper.kt`、`AfskUploader.kt`、`AfskBluetoothAudioRouter.kt`）—— 上游 `src/main/kotlin/org/aprsdroid/app/backend/*.scala` 的移植或修改。
+- `src/main/kotlin/org/aprsdroid/app/tncproto/**`、`src/main/kotlin/org/aprsdroid/app/service/**`、其余 `src/main/kotlin/org/aprsdroid/app/*.kt` 顶层文件 —— 上游 `*.scala` / `*.java` 的移植或修改。
+- `src/main/res/**`、构建脚本与配置。
 
 **禁止**在上游派生文件里单独标注 `GPL-2.0-or-later`：组合物实际仍是 GPL-2.0-only，混标只会误导下游。
 

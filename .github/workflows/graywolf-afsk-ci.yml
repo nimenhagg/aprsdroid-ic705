@@ -8,9 +8,10 @@ on:
     paths:
       - 'native/graywolf-jni/**'
       - 'rust-toolchain.toml'
-      - 'src/audio/**'
-      - 'src/backend/**'
-      - 'src/ic705/backend/**'
+      - 'src/main/kotlin/org/aprsdroid/app/audio/**'
+      - 'src/main/java/org/aprsdroid/app/audio/**'
+      - 'src/main/kotlin/org/aprsdroid/app/backend/**'
+      - 'src/main/kotlin/org/aprsdroid/app/ic705/backend/**'
       - '.github/scripts/build_graywolf_android.sh'
       - '.github/scripts/package_graywolf_source.sh'
       - '.github/scripts/test_graywolf_loopback.sh'
@@ -38,7 +39,7 @@ jobs:
       - name: Verify production AFSK RX is Graywolf-only
         run: |
           set -euo pipefail
-          if grep -R -n -E 'Afsk1200Demodulator|AudioBufferProcessor|PacketCallback|loadLibrary\("multimon"\)' src; then
+          if grep -R -n -E 'Afsk1200Demodulator|AudioBufferProcessor|PacketCallback|loadLibrary\("multimon"\)' src/main; then
             echo "Legacy AFSK receive implementation is referenced by production source" >&2
             exit 1
           fi

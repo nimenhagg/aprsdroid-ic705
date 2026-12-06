@@ -28,7 +28,7 @@ README 的稳定版说明以 GitHub Release 资产为准。当前源码的工具
 - 没有完整协议迁移设计前，不要擅自强制 TLS；不要用厂商/机型特判掩盖状态机问题。
 - AGP 9 使用 built-in Kotlin；Java 17 是基线，不为版本数字随意切换 Java 21。
 - Build identity isolation: the stable `applicationId` and `Mod-v` update track belong to `release`; `.debug`, the Debug app label, `IS_DEBUG_TRACK=true`, and the Canary tag/version suffix belong only to `debug`.
-- 逐文件许可：项目整体保持 GPL-2.0-only（上游决定，不得更改 `LICENSE`）。仅 [LICENSING.md](LICENSING.md) 第 1 节列出的**独立编写**文件可标注 `SPDX-License-Identifier: GPL-2.0-or-later`；上游派生文件（`src/audio/**`、`src/backend/` 其余文件、`src/tncproto/**`、`src/service/**`、其余顶层 `src/*.kt`、`res/**`）**不得**标注 v2+。新增电台相关模块时，同步更新 LICENSING.md 的清单与文件计数。
+- 逐文件许可：项目整体保持 GPL-2.0-only（上游决定，不得更改 `LICENSE`）。仅 [LICENSING.md](LICENSING.md) 第 1 节列出的**独立编写**文件可标注 `SPDX-License-Identifier: GPL-2.0-or-later`；上游派生文件（`src/main/kotlin/org/aprsdroid/app/audio/**`、`src/main/kotlin/org/aprsdroid/app/backend/` 其余文件、`src/main/kotlin/org/aprsdroid/app/tncproto/**`、`src/main/kotlin/org/aprsdroid/app/service/**`、其余顶层 `src/main/kotlin/org/aprsdroid/app/*.kt`、`src/main/res/**`）**不得**标注 v2+。新增电台相关模块时，同步更新 LICENSING.md 的清单与文件计数。
 
 具体状态机、时序、参数和 UI/地图约束见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 

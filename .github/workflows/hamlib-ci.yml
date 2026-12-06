@@ -1,7 +1,7 @@
 name: Hamlib Android CI
 on:
   pull_request:
-    paths: ['third_party/hamlib/**', 'native/hamlib-jni/**', 'src/hamlib/**', 'test/java/org/aprsdroid/app/hamlib/**', '.github/scripts/build_hamlib_android.sh', '.github/scripts/build_hamlib_jni_android.sh', '.github/scripts/build_hamlib_jni_host.sh', '.github/scripts/package_hamlib_source.sh', '.github/workflows/hamlib-ci.yml', '.github/workflows/ci.yml', '.github/workflows/release.yml', 'build.gradle', 'AGENT.md']
+    paths: ['third_party/hamlib/**', 'native/hamlib-jni/**', 'src/main/kotlin/org/aprsdroid/app/hamlib/**', 'src/test/kotlin/org/aprsdroid/app/hamlib/**', '.github/scripts/build_hamlib_android.sh', '.github/scripts/build_hamlib_jni_android.sh', '.github/scripts/build_hamlib_jni_host.sh', '.github/scripts/package_hamlib_source.sh', '.github/workflows/hamlib-ci.yml', '.github/workflows/ci.yml', '.github/workflows/release.yml', 'build.gradle', 'AGENT.md']
   push:
     branches: [feat/hamlib-build-foundation, feat/hamlib-jni]
   workflow_dispatch:

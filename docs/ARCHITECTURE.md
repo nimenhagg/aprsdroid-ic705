@@ -7,16 +7,16 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/` | Kotlin / Java 生产源码 |
-| `src/ic705/` | IC-705 protocol / transport / session / backend / diagnostic |
-| `src/audio/` | AFSK1200 与 PCM Kotlin 边界 |
+| `src/main/` | Kotlin / Java 生产源码 |
+| `src/main/kotlin/org/aprsdroid/app/ic705/` | IC-705 protocol / transport / session / backend / diagnostic |
+| `src/main/kotlin/org/aprsdroid/app/audio/` | AFSK1200 与 PCM Kotlin 边界 |
 | `native/graywolf-jni/` | Rust JNI adapter 与 Graywolf AFSK1200 receive core |
 | `third_party/hamlib/` | Hamlib pinned revision、许可证与构建/再分发说明；native 产物只在 CI/build 目录生成 |
-| `src/diagnostic/` | 持久日志、网络事件、诊断快照与 ZIP 导出 |
-| `src/update/` | GitHub Release 自动检查（支持静默标记与设置开关）、手动检查与 Markdown 渲染 |
+| `src/main/kotlin/org/aprsdroid/app/diagnostic/` | 持久日志、网络事件、诊断快照与 ZIP 导出 |
+| `src/main/kotlin/org/aprsdroid/app/update/` | GitHub Release 自动检查（支持静默标记与设置开关）、手动检查与 Markdown 渲染 |
 | `res/` | values、drawable、mipmap、menu 等；生产页面无 `res/layout` |
-| `test/java/` | JVM 单测 |
-| `androidTest/java/` | Android instrumentation 测试 |
+| `src/test/` | JVM 单测 |
+| `src/androidTest/` | Android instrumentation 测试 |
 | `.github/workflows/` | 构建、测试、Lint、Release 和专项 CI |
 
 逐文件附加授权、判定证据与下游使用方式见 [LICENSING.md](../LICENSING.md)。
@@ -44,7 +44,7 @@ Bluetooth SCO 8 kHz ───────────┘
 
 - Graywolf 依赖由 `native/graywolf-jni/Cargo.toml` 固定到 `graywolf-demod 0.14.14` 对应 upstream commit `b589e68654f40903d005c9df38640a2be7c287b4`；`native/graywolf-jni/Cargo.lock` 必须提交，synthetic 与 Android native 构建必须使用 `--locked`。升级时必须显式改 pin、审查 lockfile diff，并重新跑 synthetic/native/APK gate。
 - `FeedableAfskDecoder` 是生产本地 PCM RX 的统一入口。native library 缺失、ABI 不匹配、初始化失败或 processing exception 必须显式失败，不得偷偷创建 legacy decoder。
-- 生产 `src/` 不得重新引用 `Afsk1200Demodulator`、旧 multimon `AudioBufferProcessor` / `PacketCallback` 或 `loadLibrary("multimon")`；专项 CI 会硬性扫描。
+- 生产 `src/main/` 不得重新引用 `Afsk1200Demodulator`、旧 multimon `AudioBufferProcessor` / `PacketCallback` 或 `loadLibrary("multimon")`；专项 CI 会硬性扫描。
 - 旧 `jsoundmodem` / `Afsk1200Modulator` 目前只允许用于 **TX AFSK PCM 生成**与 host-JVM 测试辅助；在 TX 稳定且没有独立迁移理由时不要为了“全 Rust”重写发送链。
 - JNI 输入必须按 `ShortArray` 批量送入，严禁 per-sample JNI。Rust 侧使用 handle registry 管理 decoder；`nativeCreate/nativeProcess/nativeDestroy` 不得让 panic 穿过 JNI 边界。
 - Kotlin `reset()` 采用“先成功创建 replacement，再销毁旧 handle”的语义；`close()` 必须幂等并释放 native state。
