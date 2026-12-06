@@ -24,7 +24,10 @@ import org.aprsdroid.app.StorageDatabase.Companion.Position
 import org.aprsdroid.app.StorageDatabase.Companion.Post
 import org.aprsdroid.app.StorageDatabase.Companion.TABLE_INDEX
 
-class StorageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+class StorageDatabase internal constructor(context: Context, name: String) :
+    SQLiteOpenHelper(context, name, null, DB_VERSION) {
+
+    constructor(context: Context) : this(context, DB_NAME)
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -37,7 +40,7 @@ class StorageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
 
     companion object {
         const val TAG = "APRSdroid.Storage"
-        const val DB_VERSION = 6
+        const val DB_VERSION = 7
         const val DB_NAME = "storage.db"
         const val MESSAGE_DUPLICATE_WINDOW_MS = 60L * 60L * 1000L
 
@@ -529,21 +532,17 @@ internal fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String
 internal sealed class MigrationStep(val description: String) {
     abstract fun execute(db: SQLiteDatabase)
 
-    data object V1ToV2 : MigrationStep("Create messages, drop old position and create station/position") {
+    data object V1ToV2 : MigrationStep("Create messages and migrate old positions") {
         override fun execute(db: SQLiteDatabase) {
             db.execSQL(Message.TABLE_CREATE)
-            db.execSQL("DROP TABLE IF EXISTS position")
-            db.execSQL(Station.TABLE_CREATE)
-            db.execSQL(Position.TABLE_CREATE)
+            migrateLegacyPositions(db)
         }
     }
 
-    data object V2ToV3 : MigrationStep("Rename message table to messages and recreate station/position") {
+    data object V2ToV3 : MigrationStep("Rename message table to messages and migrate old positions") {
         override fun execute(db: SQLiteDatabase) {
             db.execSQL("ALTER TABLE message RENAME TO messages")
-            db.execSQL("DROP TABLE IF EXISTS position")
-            db.execSQL(Station.TABLE_CREATE)
-            db.execSQL(Position.TABLE_CREATE)
+            migrateLegacyPositions(db)
         }
     }
 
@@ -569,6 +568,16 @@ internal sealed class MigrationStep(val description: String) {
             upgradeToV6(db)
         }
     }
+
+    data object V6ToV7 : MigrationStep("Complete the station schema and indexes on upgraded databases") {
+        override fun execute(db: SQLiteDatabase) {
+            if (!hasColumn(db, Station.TABLE, Station.FLAGS)) {
+                db.execSQL("ALTER TABLE stations ADD COLUMN flags INTEGER")
+            }
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stations_lat ON stations (lat)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stations_lon ON stations (lon)")
+        }
+    }
 }
 
 internal fun migrationPlan(from: Int, to: Int): List<MigrationStep> {
@@ -588,7 +597,28 @@ internal fun migrationPlan(from: Int, to: Int): List<MigrationStep> {
     if (from < 6 && to >= 6) {
         plan.add(MigrationStep.V5ToV6)
     }
+    if (from < 7 && to >= 7) {
+        plan.add(MigrationStep.V6ToV7)
+    }
     return plan
+}
+
+/** The original position table stored both the track and the station's last known metadata. */
+private fun migrateLegacyPositions(db: SQLiteDatabase) {
+    db.execSQL(Station.TABLE_CREATE)
+    db.execSQL(Position.TABLE_CREATE)
+    db.execSQL(
+        "INSERT INTO positions (_id, ts, call, lat, lon) SELECT _id, ts, call, lat, lon FROM position",
+    )
+    // Insert in chronological order so that the last position for each call supplies its metadata.
+    db.execSQL(
+        """
+        INSERT OR REPLACE INTO stations (ts, call, lat, lon, speed, course, alt, symbol, comment, origin, qrg)
+        SELECT ts, call, lat, lon, speed, course, alt, symbol, comment, origin, qrg
+        FROM position WHERE call IS NOT NULL ORDER BY ts, _id
+        """.trimIndent(),
+    )
+    db.execSQL("DROP TABLE position")
 }
 
 internal fun upgradeToV5(db: SQLiteDatabase) {

@@ -69,6 +69,13 @@ class StorageDatabaseMigrationPlanTest {
     }
 
     @Test
+    fun currentVersionRepairsHistoricalStationSchema() {
+        assertEquals(listOf(MigrationStep.V6ToV7), migrationPlan(6, StorageDatabase.DB_VERSION))
+        assertEquals(MigrationStep.V6ToV7, migrationPlan(1, StorageDatabase.DB_VERSION).last())
+        assertTrue(migrationPlan(StorageDatabase.DB_VERSION, StorageDatabase.DB_VERSION).isEmpty())
+    }
+
+    @Test
     fun planSameVersionReturnsEmptyPlan() {
         assertTrue("6 -> 6 must be empty", migrationPlan(6, 6).isEmpty())
         assertTrue("5 -> 5 must be empty", migrationPlan(5, 5).isEmpty())
