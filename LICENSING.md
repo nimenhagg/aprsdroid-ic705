@@ -33,11 +33,11 @@
 判定标准只有一条：**该文件是否包含上游 APRSdroid（GPL-2.0-only）的表达。**
 
 - 比较基线：上游最后提交 `65fb5fa`（2025-02-05，"Update Symbols"，作者 Mike）。
-- 上游在该基线下**不存在** `src/ic705/`、`src/radio/`、`src/hamlib/`、`src/diagnostic/`、`src/ui/`、`src/service/` 目录（各 0 文件），也不存在 `Ic705WifiBackend.kt`、`UsbRadioBackend.kt`、`Ic705RxDiagnosticScreen.kt`，以及 `test/java/org/aprsdroid/app/{ic705,radio,hamlib}/`。
+- 上游在该基线下**不存在**以上独立编写的 IC-705、Radio、Hamlib、诊断和 UI 模块。这些当时按仓库旧路径核对，目录迁移前的路径是历史取证，不代表当前源码路径。
 - 复核命令：
 
   ```bash
-  git ls-tree -r --name-only 65fb5fa30ed2ea283004495384ad3c22c464e448 | grep -E '^src/(ic705|radio|hamlib|diagnostic)/'
+  git ls-tree -r --name-only 65fb5fa30ed2ea283004495384ad3c22c464e448 | grep -E '(^src/(ic705|radio|hamlib|diagnostic)/|^test/java/org/aprsdroid/app/(ic705|radio|hamlib)/)'
   ```
 
 - 内容层面亦复核过与上游日志设施（`src/LogActivity.scala`、`src/AprsService.scala`）的相似度：共享字符串 0，共享标识符仅通用词。
@@ -45,7 +45,7 @@
 ## 3. 明确**不**适用附加授权的范围（保持 GPL-2.0-only）
 
 - `src/main/kotlin/org/aprsdroid/app/audio/**`、`src/main/java/org/aprsdroid/app/audio/**` —— 上游 AFSK / `AudioBufferProcessor.java` 血统，含 Graywolf（GPL-2.0）封装。
-- `src/main/kotlin/org/aprsdroid/app/backend/` 下其余文件（`AprsBackend.kt`、`BluetoothTnc.kt`、`TcpUploader.kt`、`UdpUploader.kt`、`HttpPostUploader.kt`、`UsbTnc.kt`、`AfskDemodulator.kt`、`AfskInWrapper.kt`、`AfskUploader.kt`、`AfskBluetoothAudioRouter.kt`）—— 上游 `src/main/kotlin/org/aprsdroid/app/backend/*.scala` 的移植或修改。
+- `src/main/kotlin/org/aprsdroid/app/backend/` 下其余文件（`AprsBackend.kt`、`BluetoothTnc.kt`、`TcpUploader.kt`、`UdpUploader.kt`、`HttpPostUploader.kt`、`UsbTnc.kt`、`AfskDemodulator.kt`、`AfskInWrapper.kt`、`AfskUploader.kt`、`AfskBluetoothAudioRouter.kt`）—— 上游 `src/backend/*.scala` 的移植或修改。
 - `src/main/kotlin/org/aprsdroid/app/tncproto/**`、`src/main/kotlin/org/aprsdroid/app/service/**`、其余 `src/main/kotlin/org/aprsdroid/app/*.kt` 顶层文件 —— 上游 `*.scala` / `*.java` 的移植或修改。
 - `src/main/res/**`、构建脚本与配置。
 

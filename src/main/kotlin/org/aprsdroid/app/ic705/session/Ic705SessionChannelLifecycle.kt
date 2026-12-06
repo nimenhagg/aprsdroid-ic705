@@ -22,6 +22,7 @@ internal class Ic705SessionChannelLifecycle(
     private val startFixedTask: (String, Long, Long, () -> Unit) -> Unit,
     private val dispatch: (Ic705RxSessionEngine.Event) -> Unit,
     private val installAudio: (Long, Int, Int) -> Unit,
+    private val audioReceiverInstalled: () -> Boolean,
 ) {
     private var discoveredRadioAddress: InetAddress? = null
 
@@ -34,7 +35,12 @@ internal class Ic705SessionChannelLifecycle(
         remoteId: Int,
         source: InetSocketAddress,
     ) {
-        if (runtime.remoteId != null && !wireProfile.repeatReadyOnDuplicateDiscovery) return
+        if (runtime.remoteId != null && !wireProfile.repeatReadyOnDuplicateDiscovery) {
+            if (runtime.role == Ic705ChannelRole.AUDIO && !audioReceiverInstalled()) {
+                installAudio(generation(), runtime.localId, remoteId)
+            }
+            return
+        }
         runtime.remoteId = remoteId
         runtime.channel.setRemoteEndpoint(source, lockSource = true)
         if (runtime.role == Ic705ChannelRole.CONTROL) discoveredRadioAddress = source.address

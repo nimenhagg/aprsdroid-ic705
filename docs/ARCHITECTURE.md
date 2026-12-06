@@ -3,18 +3,18 @@
 
 ## 3. 代码、目录与构建结构
 
-仓库保留 APRSdroid 的非标准单模块布局：
+仓库采用 Android Gradle Plugin 标准 source set 布局，应用仍保持单模块：
 
 | 路径 | 内容 |
 | --- | --- |
 | `src/main/` | Kotlin / Java 生产源码 |
 | `src/main/kotlin/org/aprsdroid/app/ic705/` | IC-705 protocol / transport / session / backend / diagnostic |
-| `src/main/kotlin/org/aprsdroid/app/audio/` | AFSK1200 与 PCM Kotlin 边界 |
+| `src/main/kotlin/org/aprsdroid/app/audio/`、`src/main/java/org/aprsdroid/app/audio/` | AFSK1200 与 PCM Kotlin / Java 边界 |
 | `native/graywolf-jni/` | Rust JNI adapter 与 Graywolf AFSK1200 receive core |
 | `third_party/hamlib/` | Hamlib pinned revision、许可证与构建/再分发说明；native 产物只在 CI/build 目录生成 |
 | `src/main/kotlin/org/aprsdroid/app/diagnostic/` | 持久日志、网络事件、诊断快照与 ZIP 导出 |
 | `src/main/kotlin/org/aprsdroid/app/update/` | GitHub Release 自动检查（支持静默标记与设置开关）、手动检查与 Markdown 渲染 |
-| `res/` | values、drawable、mipmap、menu 等；生产页面无 `res/layout` |
+| `src/main/res/` | values、drawable、mipmap、menu 等；生产页面无 `layout` |
 | `src/test/` | JVM 单测 |
 | `src/androidTest/` | Android instrumentation 测试 |
 | `.github/workflows/` | 构建、测试、Lint、Release 和专项 CI |

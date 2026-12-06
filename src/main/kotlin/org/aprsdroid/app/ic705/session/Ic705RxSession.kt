@@ -108,6 +108,7 @@ class Ic705RxSession internal constructor(
         startFixedTask = { key, period, epoch, block -> startFixedTask(key, period, period, epoch, block) },
         dispatch = { dispatch(it) },
         installAudio = { epoch, localId, remoteId -> receiveAudio.install(epoch, localId, remoteId) },
+        audioReceiverInstalled = { receiveAudio.hasReceiver() },
     )
 
     private val streamWatchdog = Ic705SessionStreamWatchdog(

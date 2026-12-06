@@ -97,6 +97,8 @@ internal class Ic705SessionAudio(
         }
     }
 
+    fun hasReceiver(): Boolean = synchronized(lifecycleLock) { receiver != null }
+
     /** Call under the lifecycle lock when advancing the socket generation. */
     fun detach(): Boolean {
         executor.queue.clear()

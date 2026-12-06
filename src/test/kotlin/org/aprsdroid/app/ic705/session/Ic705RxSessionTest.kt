@@ -214,6 +214,50 @@ class Ic705RxSessionTest {
     }
 
     @Test
+    fun diagnosticAudioRecoveryRebuildsReceiverOnDuplicateDiscovery() {
+        val sink = CountingPcmSink()
+        SessionHarness(
+            clock = TestClock(),
+            audioSink = sink,
+            wireProfile = Ic705RxWireProfile.RIGPLANE_DIAGNOSTIC,
+        ).use { harness ->
+            harness.advanceToReceiving()
+            harness.refresh(CONTROL, 1_101L)
+            harness.refresh(CIV, 1_101L)
+            harness.withAudioWorkerBlocked {
+                harness.queueAudio(2)
+                assertEquals(
+                    listOf(
+                        "reset:STREAM_RECOVERY",
+                        "recovery:AUDIO:STARTED:1:101",
+                        discoverySend(AUDIO),
+                        "schedule:" + watchdogTiming().discoveryPeriodMillis,
+                    ),
+                    harness.watchdogTick(1_101L),
+                )
+            }
+
+            val audio = harness.factory.channel(Ic705ChannelRole.AUDIO)
+            val readyCount = audio.sentPackets.count {
+                it.size == Ic705ControlPacketCodec.PACKET_SIZE &&
+                    Ic705ControlPacketCodec.decode(it).type ==
+                    Ic705ControlPacketCodec.TYPE_READY
+            }
+            harness.discover(AUDIO)
+            val newReadyCount = audio.sentPackets.count {
+                it.size == Ic705ControlPacketCodec.PACKET_SIZE &&
+                    Ic705ControlPacketCodec.decode(it).type ==
+                    Ic705ControlPacketCodec.TYPE_READY
+            }
+            assertEquals(readyCount, newReadyCount)
+            assertEquals(1, sink.writeCount.get())
+
+            harness.emitAudio(3)
+            assertEquals(2, sink.writeCount.get())
+        }
+    }
+
+    @Test
     fun civAndAudioExhaustTwoAttemptsAtExactDeadlinesBeforeFailingSession() {
         for (role in listOf(CIV, AUDIO)) {
             SessionHarness(clock = TestClock()).use { harness ->
@@ -1608,7 +1652,7 @@ class Ic705RxSessionTest {
             controlExecutor.submit {}.get(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         }
 
-        private fun localId(role: Ic705ChannelRole): Int = if (wireProfile.randomizeClientId) {
+        fun localId(role: Ic705ChannelRole): Int = if (wireProfile.randomizeClientId) {
             when (role) {
                 CONTROL -> CONTROL_LOCAL_ID
                 CIV -> CIV_LOCAL_ID
