@@ -56,11 +56,11 @@ import org.aprsdroid.app.ic705.transport.Ic705UdpChannel
  */
 class Ic705RxSession internal constructor(
     private val config: Ic705RxSessionConfig,
-    private val audioSink: PcmSink,
+    audioSink: PcmSink,
     private val callbacks: Ic705RxSessionCallbacks,
     private val channelFactory: Ic705DatagramChannelFactory,
     private val controlExecutor: ScheduledExecutorService,
-    private val audioExecutor: ThreadPoolExecutor,
+    audioExecutor: ThreadPoolExecutor,
     private val randomInt: () -> Int,
     private val monotonicMillis: () -> Long,
     private val wireProfile: Ic705RxWireProfile = Ic705RxWireProfile.WFVIEW,
@@ -200,9 +200,6 @@ class Ic705RxSession internal constructor(
     @Volatile
     private var generation = 0L
 
-    @Volatile
-    private var audioReceiver: Ic705RxAudioReceiver? = null
-
     private val controlHandshake = Ic705ControlHandshake(
         config = config,
         profile = wireProfile,
@@ -210,11 +207,6 @@ class Ic705RxSession internal constructor(
         dispatch = { dispatch(it) },
     )
     private var discoveredRadioAddress: InetAddress? = null
-    @Volatile
-    private var firstAudioReported = false
-
-    /** Guarded by [audioLifecycleLock]. */
-    private var audioWrittenInGeneration = false
     private var txStartPending = false
 
     /** Accessed only by the control executor. */
@@ -228,6 +220,19 @@ class Ic705RxSession internal constructor(
         pttStartLock = pttStartLock,
         dispatchStop = { onComplete -> dispatch(Ic705RxSessionEngine.Event.Stop, onComplete) },
         applyTransition = ::applyTransition,
+    )
+
+    private val receiveAudio = Ic705SessionAudio(
+        sink = audioSink,
+        executor = audioExecutor,
+        lifecycleLock = audioLifecycleLock,
+        isCurrent = { generation == it && !closed },
+        submitForGeneration = { expectedGeneration, block ->
+            submitForGeneration(expectedGeneration, block = block)
+        },
+        onReset = { reset -> safeCallback { callbacks.onAudioReset(reset) } },
+        onFirstAudio = { dispatch(Ic705RxSessionEngine.Event.FirstAudio) },
+        onIssue = { code, packet -> reportIssue(code, Ic705ChannelRole.AUDIO, packet) },
     )
 
     private val closed: Boolean
@@ -472,7 +477,7 @@ class Ic705RxSession internal constructor(
                     if (restartResetDeliveredByClose) {
                         restartResetDeliveredByClose = false
                     } else {
-                        notifyAudioReset(Ic705AudioResetReason.SESSION_RESTART)
+                        receiveAudio.reset(Ic705AudioResetReason.SESSION_RESTART)
                     }
                 }
             }
@@ -494,7 +499,7 @@ class Ic705RxSession internal constructor(
             val previousSnapshot = channelSnapshot
             channelSnapshot = previousSnapshot.resetChannels()
         }
-        firstAudioReported = false
+        receiveAudio.resetFirstAudio()
         val now = monotonicMillis()
 
         Ic705ChannelRole.values().forEach { role ->
@@ -565,12 +570,7 @@ class Ic705RxSession internal constructor(
         restartResetDeliveredByClose = false
         val shouldNotifyAudioReset = synchronized(audioLifecycleLock) {
             generation += 1
-            audioExecutor.queue.clear()
-            val hadAudio = audioWrittenInGeneration
-            audioReceiver?.reset()
-            audioReceiver = null
-            audioWrittenInGeneration = false
-            hadAudio
+            receiveAudio.detach()
         }
         if (shouldNotifyAudioReset) {
             restartResetDeliveredByClose = true
@@ -585,7 +585,7 @@ class Ic705RxSession internal constructor(
         streamRecoveries.clear()
         discoveredRadioAddress = null
         controlHandshake.reset()
-        firstAudioReported = false
+        receiveAudio.resetFirstAudio()
     }
 
     private fun bestEffortProtocolClose() {
@@ -637,7 +637,12 @@ class Ic705RxSession internal constructor(
     ) {
         val role = runtime.role
         if (role == Ic705ChannelRole.AUDIO && looksLikeIc705Audio(datagram.data)) {
-            enqueueAudio(expectedGeneration, runtime, datagram.data)
+            receiveAudio.enqueue(
+                generation = expectedGeneration,
+                data = datagram.data,
+                markActivity = { runtime.lastReceivedAtMillis.set(monotonicMillis()) },
+                localId = { runtime.localId },
+            )
         } else {
             submitForGeneration(expectedGeneration, acceptDuringClose = role == Ic705ChannelRole.CIV) {
                 if ((!closingSockets && !closed) || role == Ic705ChannelRole.CIV) {
@@ -764,29 +769,7 @@ class Ic705RxSession internal constructor(
         if (runtime.role == Ic705ChannelRole.CONTROL) {
             dispatch(Ic705RxSessionEngine.Event.ControlDiscovered)
         } else if (runtime.role == Ic705ChannelRole.AUDIO) {
-            val receiverGeneration = generation
-            synchronized(audioLifecycleLock) {
-                if (generation != receiverGeneration || closed) return
-                audioReceiver = Ic705RxAudioReceiver(
-                localId = runtime.localId,
-                radioId = remoteId,
-                sink = audioSink,
-                onDiscontinuity = { discontinuity ->
-                    // This callback runs before the current post-gap PCM is written,
-                    // allowing the downstream demodulator to reset synchronously.
-                    if (generation == receiverGeneration && !closed) {
-                        safeCallback {
-                            callbacks.onAudioReset(
-                                Ic705AudioReset(
-                                    Ic705AudioResetReason.UDP_DISCONTINUITY,
-                                    discontinuity,
-                                ),
-                            )
-                        }
-                    }
-                },
-                )
-            }
+            receiveAudio.install(generation, runtime.localId, remoteId)
         }
     }
 
@@ -1050,56 +1033,6 @@ class Ic705RxSession internal constructor(
         ),
     )
 
-    private fun enqueueAudio(
-        expectedGeneration: Long,
-        runtime: ChannelRuntime,
-        data: ByteArray,
-    ) {
-        val audioTask = Runnable {
-            try {
-                val result = synchronized(audioLifecycleLock) {
-                    if (generation != expectedGeneration || closed) {
-                        return@Runnable
-                    }
-                    val receiver = audioReceiver ?: return@Runnable
-                    receiver.accept(data).also { receiveResult ->
-                        if (receiveResult == Ic705AudioReceiveResult.ACCEPTED) {
-                            audioWrittenInGeneration = true
-                        }
-                    }
-                }
-                runtime.lastReceivedAtMillis.set(monotonicMillis())
-                if (result == Ic705AudioReceiveResult.ACCEPTED && !firstAudioReported) {
-                    submitForGeneration(expectedGeneration) {
-                        if (generation == expectedGeneration && !firstAudioReported) {
-                            firstAudioReported = true
-                            dispatch(Ic705RxSessionEngine.Event.FirstAudio)
-                        }
-                    }
-                }
-            } catch (_: IllegalArgumentException) {
-                submitForGeneration(expectedGeneration) {
-                    reportIssue(
-                        Ic705RxSessionIssueCode.MALFORMED_PACKET,
-                        Ic705ChannelRole.AUDIO,
-                        ic705PacketDiagnostic(data, runtime.localId),
-                    )
-                }
-            }
-        }
-        try {
-            audioExecutor.execute(audioTask)
-        } catch (_: RejectedExecutionException) {
-            val droppedOldest = audioExecutor.queue.poll() != null
-            val retried = droppedOldest && runCatching { audioExecutor.execute(audioTask) }.isSuccess
-            if (retried || droppedOldest) {
-                submitForGeneration(expectedGeneration) {
-                    reportIssue(Ic705RxSessionIssueCode.AUDIO_DROP_OLDEST, Ic705ChannelRole.AUDIO)
-                }
-            }
-        }
-    }
-
     private fun checkWatchdog() {
         val now = monotonicMillis()
         val pttPossiblyAsserted = pttStateMachine.isTransmitting
@@ -1212,12 +1145,7 @@ class Ic705RxSession internal constructor(
         cancelTask(discoveryTimeoutTask(role))
 
         if (role == Ic705ChannelRole.AUDIO) {
-            notifyAudioReset(Ic705AudioResetReason.STREAM_RECOVERY)
-            synchronized(audioLifecycleLock) {
-                audioExecutor.queue.clear()
-                audioReceiver = null
-                audioWrittenInGeneration = false
-            }
+            receiveAudio.recoverStream()
         }
 
         Log.w(
@@ -1443,13 +1371,6 @@ class Ic705RxSession internal constructor(
         packet: Ic705PacketDiagnostic? = null,
     ) {
         safeCallback { callbacks.onIssue(Ic705RxSessionIssue(code, role, packet)) }
-    }
-
-    private fun notifyAudioReset(reason: Ic705AudioResetReason) {
-        synchronized(audioLifecycleLock) {
-            audioReceiver?.reset()
-        }
-        safeCallback { callbacks.onAudioReset(Ic705AudioReset(reason)) }
     }
 
     private fun safeCallback(block: () -> Unit) {

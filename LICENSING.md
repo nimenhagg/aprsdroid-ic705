@@ -16,7 +16,7 @@
 
 | 范围 | 文件数 | 内容 |
 | --- | --- | --- |
-| `src/ic705/**` | 32 | IC-705 LAN 协议编解码、UDP 传输、会话状态机与恢复、PTT 时序、后端控制器、Android 网络绑定、诊断页 |
+| `src/ic705/**` | 33 | IC-705 LAN 协议编解码、UDP 传输、会话状态机与恢复、PTT 时序、后端控制器、Android 网络绑定、诊断页 |
 | `src/radio/**` | 12 | Hamlib CAT 控制、USB 串口/音频路由、PTT 序列、电台型号目录、WLAN 型号表 |
 | `src/hamlib/**` | 5 | Hamlib JNI 封装（运行时依赖 LGPL-2.1 的 `libhamlib`） |
 | `src/diagnostic/**` | 6 + README | 结构化 JSONL 日志、诊断包导出、网络快照 |
@@ -26,7 +26,7 @@
 | `src/ui/screen/Ic705RxDiagnosticScreen.kt` | 1 | IC-705 实时诊断界面 |
 | `test/java/org/aprsdroid/app/{ic705,radio,hamlib}/**` | 33 | 上述功能的单元测试 |
 
-合计 92 个 Kotlin 文件。
+合计 93 个 Kotlin 文件。
 
 ## 2. 判定方法与证据
 

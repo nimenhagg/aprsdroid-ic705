@@ -1277,6 +1277,44 @@ class Ic705RxSessionTest {
         }
     }
 
+    @Test
+    fun closeFromAudioDiscontinuityWaitsForPostGapWriteAndDropsQueuedAudio() {
+        val sink = BlockingPcmSink(blockOnWrite = 2)
+        val resetStarted = CountDownLatch(1)
+        val allowClose = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        lateinit var harness: SessionHarness
+        harness = SessionHarness(audioSink = sink, onAudioReset = { reset ->
+            if (reset.reason == Ic705AudioResetReason.UDP_DISCONTINUITY) {
+                resetStarted.countDown()
+                allowClose.await()
+                harness.session.close { closed.countDown() }
+            }
+        })
+        try {
+            harness.advanceToReceiving()
+            harness.queueAudio(10)
+            assertTrue(resetStarted.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertEquals(1, sink.writeCount.get())
+            harness.queueAudio(11)
+            assertEquals(1, harness.queuedAudioCount())
+
+            allowClose.countDown()
+            assertTrue(sink.writeStarted.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertFalse(closed.await(100, TimeUnit.MILLISECONDS))
+
+            sink.releaseWrite.countDown()
+            assertTrue(closed.await(BARRIER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertTrue(harness.factory.awaitAllClosed())
+            assertEquals(2, sink.writeCount.get())
+            assertEquals(0, harness.queuedAudioCount())
+        } finally {
+            allowClose.countDown()
+            sink.releaseWrite.countDown()
+            harness.close()
+        }
+    }
+
     private class SessionHarness(
         audioSink: PcmSink = NoOpPcmSink,
         private val wireProfile: Ic705RxWireProfile = Ic705RxWireProfile.WFVIEW,
@@ -1828,14 +1866,14 @@ class Ic705RxSessionTest {
         override fun close() = Unit
     }
 
-    private class BlockingPcmSink : PcmSink {
+    private class BlockingPcmSink(private val blockOnWrite: Int = 1) : PcmSink {
         override val format = NoOpPcmSink.format
         val writeStarted = CountDownLatch(1)
         val releaseWrite = CountDownLatch(1)
         val writeCount = AtomicInteger()
 
         override fun write(buffer: ShortArray, offset: Int, length: Int) {
-            writeCount.incrementAndGet()
+            if (writeCount.incrementAndGet() != blockOnWrite) return
             writeStarted.countDown()
             var released = false
             while (!released) {
